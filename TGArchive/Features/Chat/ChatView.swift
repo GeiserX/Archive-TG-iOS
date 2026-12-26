@@ -729,8 +729,9 @@ final class OlderPagePin {
     /// The row to put back, from just before a page is added until it is in place.
     var held: Row?
     /// The rows drawn now, in one scroll view, by the id that `ForEach` knows them by. A page can change a row's last
-    /// message while SwiftUI keeps its view, which then never says that the old one is gone.
-    private var rows: [Int: Row] = [:]
+    /// message while SwiftUI keeps its view, which then never says that the old one is gone. The latest report comes last:
+    /// while two rows become one, or one becomes two, two of them can name the same message until both have reported.
+    private var rows: [(id: Int, row: Row)] = []
     private var layout = 0
 
     /// Notes where a row is, or that it is gone. A new scroll view starts with nothing, and an old one that still
@@ -739,15 +740,14 @@ final class OlderPagePin {
         guard layout >= self.layout else { return }
         if layout > self.layout {
             self.layout = layout
-            rows = [:]
+            rows = []
         }
-        // Two rows that become one, or one that becomes two, do not report at the same time.
-        if let row, let other = rows.first(where: { $0.key != id && $0.value.message == row.message }) { rows[other.key] = nil }
-        rows[id] = row
+        rows.removeAll { $0.id == id }
+        if let row { rows.append((id, row)) }
     }
 
-    /// The row whose last message this is.
-    func row(_ message: Int) -> Row? { rows.values.first { $0.message == message } }
+    /// The row whose last message this is, by the latest report.
+    func row(_ message: Int) -> Row? { rows.last { $0.row.message == message }?.row }
 
     func height(of message: Int) -> CGFloat? { row(message)?.height }
 
@@ -765,7 +765,9 @@ final class OlderPagePin {
 
     /// The tall message across the middle of the view.
     var tallMessageInTheMiddle: Int? {
-        rows.values.first { $0.isTall && $0.top < $0.viewHeight / 2 && $0.top + $0.height > $0.viewHeight / 2 }?.message
+        rows.map(\.row).first { (row: Row) in
+            row.isTall && row.top < row.viewHeight / 2 && row.top + row.height > row.viewHeight / 2
+        }?.message
     }
 
     /// Some of the row is in view.
@@ -785,7 +787,7 @@ final class OlderPagePin {
         let first = hit.flatMap { isOnScreen($0) ? [$0] : nil } ?? []
         var drawn = (first + candidates).compactMap(row)
         // Right after a page SwiftUI can still name only rows that are gone.
-        if drawn.isEmpty { drawn = rows.values.filter(\.isOnScreen).sorted { $0.offCentre < $1.offCentre } }
+        if drawn.isEmpty { drawn = rows.map(\.row).filter(\.isOnScreen).sorted { $0.offCentre < $1.offCentre } }
         held = drawn.first { $0.free >= 20 } ?? drawn.max { $0.free < $1.free }
     }
 }

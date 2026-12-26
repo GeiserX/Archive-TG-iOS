@@ -259,13 +259,18 @@ struct OlderPagePinTests {
             #expect(pin.row(1)?.top == 260)
         }
 
-        // Two rows become one, and the second goes after the first has its new last message.
-        pin.measure(1, at: row(1), layout: 0)
-        pin.measure(2, at: row(2, top: 180), layout: 0)
-        pin.measure(1, at: row(2, height: 200), layout: 0)
-        pin.measure(2, at: nil, layout: 0)
-        #expect(pin.row(1) == nil)
-        #expect(pin.row(2)?.height == 200, "the row that went took the other one's place with it")
+        // Two rows become one. The second goes after the first has its new last message, and can report once more before.
+        for reportsOnceMore in [false, true] {
+            let pin = OlderPagePin()
+            pin.measure(1, at: row(1), layout: 0)
+            pin.measure(2, at: row(2, top: 180), layout: 0)
+            pin.measure(1, at: row(2, height: 200), layout: 0)
+            #expect(pin.row(2)?.height == 200, "the latest report counts")
+            if reportsOnceMore { pin.measure(2, at: row(2, top: 190), layout: 0) }
+            pin.measure(2, at: nil, layout: 0)
+            #expect(pin.row(1) == nil)
+            #expect(pin.row(2)?.height == 200, "the row that went took the other one's place with it")
+        }
     }
 
     @Test("At its end a thread takes no row further up, and at its top none further down")
