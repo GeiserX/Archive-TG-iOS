@@ -71,8 +71,9 @@ final class SplitLayoutTests: DemoTestCase {
             rotate(to: orientation)
             XCTAssertTrue(app.navigationBars["Juniper Vale"].exists, "another chat shows after turning the iPad")
             XCTAssertNotNil(firstHittable(elements(prefixed: "message.")), "the thread is blank after turning the iPad")
-            XCTAssertTrue(element(newest).exists && app.frame.contains(element(newest).frame),
-                          "the newest message left the screen after turning the iPad")
+            let message = element(newest)
+            XCTAssertTrue(isClearOfTheBars(message) && threadFrame(of: message).contains(message.frame),
+                          "the newest message is not whole in the thread after turning the iPad: \(placement(of: message))")
             XCTAssertTrue(chatRow("Weekend Hikers").isHittable, "the list left the screen after turning the iPad")
             XCTAssertTrue(chatRow("Juniper").isSelected, "the open chat's row lost its selection after turning the iPad")
         }
