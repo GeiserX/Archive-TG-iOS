@@ -233,6 +233,38 @@ struct OlderPagePinTests {
         #expect(pin.held?.message == 3)
     }
 
+    /// `ForEach` keeps the view of a row whose first message stays, and that view reports only the new last one.
+    @Test("A row whose last message changes leaves nothing of the old one behind")
+    func changedLastMessage() {
+        let pin = OlderPagePin()
+        // A page gives the album of message 1 its second photo.
+        pin.measure(1, at: row(1, top: 300), layout: 0)
+        pin.measure(1, at: row(2, top: -140), layout: 0)
+        #expect(pin.row(1) == nil)
+        pin.hold([9])
+        #expect(pin.held == nil, "it holds a row that is gone")
+
+        // The album becomes two rows, whichever of them reports first.
+        for order in [[1, 2], [2, 1]] {
+            let pin = OlderPagePin()
+            pin.measure(1, at: row(2, top: 300), layout: 0)
+            for message in order { pin.measure(message, at: row(message, top: message == 1 ? 260 : 400), layout: 0) }
+            #expect(pin.row(1)?.top == 260)
+            #expect(pin.row(2)?.top == 400)
+            pin.measure(2, at: nil, layout: 0)
+            #expect(pin.row(2) == nil)
+            #expect(pin.row(1)?.top == 260)
+        }
+
+        // Two rows become one, and the second goes after the first has its new last message.
+        pin.measure(1, at: row(1), layout: 0)
+        pin.measure(2, at: row(2, top: 180), layout: 0)
+        pin.measure(1, at: row(2, height: 200), layout: 0)
+        pin.measure(2, at: nil, layout: 0)
+        #expect(pin.row(1) == nil)
+        #expect(pin.row(2)?.height == 200, "the row that went took the other one's place with it")
+    }
+
     @Test("At its end a thread takes no row further up, and at its top none further down")
     func limit() {
         let pin = OlderPagePin()

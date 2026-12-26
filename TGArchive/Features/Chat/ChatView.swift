@@ -200,10 +200,10 @@ struct ChatView: View {
                             let place = OlderPagePin.Row(message: row.last.id, in: geometry)
                             return measuresAll || place.isTall || measured.contains(row.last.id) ? place : nil
                         } action: { place in
-                            pin.measure(row.last.id, at: place, layout: layoutID)
+                            pin.measure(row.id, at: place, layout: layoutID)
                         }
                         // The lazy stack let go of it, so where it was says nothing any more.
-                        .onDisappear { pin.measure(row.last.id, at: nil, layout: layoutID) }
+                        .onDisappear { pin.measure(row.id, at: nil, layout: layoutID) }
                 }
                 // There from the start: coming in only once the thread shows, it could move a hit that stands on it.
                 if model.window.hasNewer {
@@ -727,30 +727,34 @@ final class OlderPagePin {
 
     /// The row to put back, from just before a page is added until it is in place.
     var held: Row?
-    /// The rows drawn now, by their last message, in one scroll view.
+    /// The rows drawn now, in one scroll view, by the id that `ForEach` knows them by. A page can change a row's last
+    /// message while SwiftUI keeps its view, which then never says that the old one is gone.
     private var rows: [Int: Row] = [:]
     private var layout = 0
 
     /// Notes where a row is, or that it is gone. A new scroll view starts with nothing, and an old one that still
     /// reports is not heard.
-    func measure(_ message: Int, at row: Row?, layout: Int) {
+    func measure(_ id: Int, at row: Row?, layout: Int) {
         guard layout >= self.layout else { return }
         if layout > self.layout {
             self.layout = layout
             rows = [:]
         }
-        rows[message] = row
+        // Two rows that become one, or one that becomes two, do not report at the same time.
+        if let row, let other = rows.first(where: { $0.key != id && $0.value.message == row.message }) { rows[other.key] = nil }
+        rows[id] = row
     }
 
-    func row(_ message: Int) -> Row? { rows[message] }
+    /// The row whose last message this is.
+    func row(_ message: Int) -> Row? { rows.values.first { $0.message == message } }
 
-    func height(of message: Int) -> CGFloat? { rows[message]?.height }
+    func height(of message: Int) -> CGFloat? { row(message)?.height }
 
     /// Where the thread has to stay, because no scroll brings the row nearer to that share of the view's height: at its end
     /// when the row is too low there, at its top when it is too high. When any part of the row can be meant, all of it has
     /// to be.
     func limit(for message: Int, at share: CGFloat, anyPart: Bool = false) -> UnitPoint? {
-        guard let row = rows[message] else { return nil }
+        guard let row = row(message) else { return nil }
         let way = row.top + share * (row.height - row.viewHeight)
         let highest = anyPart ? row.top - share * row.viewHeight : way
         let lowest = anyPart ? row.top + row.height - share * row.viewHeight : way
@@ -765,12 +769,12 @@ final class OlderPagePin {
 
     /// Some of the row is in view.
     func isOnScreen(_ message: Int) -> Bool {
-        rows[message]?.isOnScreen ?? false
+        row(message)?.isOnScreen ?? false
     }
 
     /// The row's bottom is where it was.
     func isBack(_ row: Row) -> Bool {
-        rows[row.message].map { abs($0.top + $0.height - row.top - row.height) < 1 } ?? false
+        self.row(row.message).map { abs($0.top + $0.height - row.top - row.height) < 1 } ?? false
     }
 
     /// Holds the first of the candidates that is drawn and is not nearly as high as the view. A search hit comes before
@@ -778,7 +782,7 @@ final class OlderPagePin {
     /// With no candidate drawn it holds the row nearest the middle of the view.
     func hold(_ candidates: [Int], hit: Int? = nil) {
         let first = hit.flatMap { isOnScreen($0) ? [$0] : nil } ?? []
-        var drawn = (first + candidates).compactMap { rows[$0] }
+        var drawn = (first + candidates).compactMap(row)
         // Right after a page SwiftUI can still name only rows that are gone.
         if drawn.isEmpty { drawn = rows.values.filter(\.isOnScreen).sorted { $0.offCentre < $1.offCentre } }
         held = drawn.first { $0.free >= 20 } ?? drawn.max { $0.free < $1.free }
