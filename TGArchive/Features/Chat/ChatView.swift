@@ -688,6 +688,9 @@ final class OlderPagePin {
         /// Some of it is in view.
         var isOnScreen: Bool { top < viewHeight && top + height > 0 }
 
+        /// How far its middle is from the middle of the view.
+        fileprivate var offCentre: CGFloat { abs(top + height / 2 - viewHeight / 2) }
+
         /// At the same place on the screen, to the point.
         func isWhere(_ other: Row) -> Bool {
             abs(top - other.top) < 1 && abs(height - other.height) < 1 && abs(viewHeight - other.viewHeight) < 1
@@ -772,9 +775,12 @@ final class OlderPagePin {
 
     /// Holds the first of the candidates that is drawn and is not nearly as high as the view. A search hit comes before
     /// them while it is on screen. The stack can still draw it after it left, and then it says nothing about what is seen.
+    /// With no candidate drawn it holds the row nearest the middle of the view.
     func hold(_ candidates: [Int], hit: Int? = nil) {
         let first = hit.flatMap { isOnScreen($0) ? [$0] : nil } ?? []
-        let drawn = (first + candidates).compactMap { rows[$0] }
+        var drawn = (first + candidates).compactMap { rows[$0] }
+        // Right after a page SwiftUI can still name only rows that are gone.
+        if drawn.isEmpty { drawn = rows.values.filter(\.isOnScreen).sorted { $0.offCentre < $1.offCentre } }
         held = drawn.first { $0.free >= 20 } ?? drawn.max { $0.free < $1.free }
     }
 }

@@ -222,6 +222,17 @@ struct OlderPagePinTests {
         #expect(pin.held?.message == 2)
     }
 
+    @Test("With no candidate drawn it holds the row nearest the middle of the screen, and none off the screen")
+    func withoutACandidate() {
+        let pin = OlderPagePin()
+        pin.measure(1, at: row(1, top: -140), layout: 0)
+        pin.hold([9])
+        #expect(pin.held == nil)
+        for (message, top) in [(2, 20.0), (3, 340), (4, 600)] { pin.measure(message, at: row(message, top: top), layout: 0) }
+        pin.hold([9])
+        #expect(pin.held?.message == 3)
+    }
+
     @Test("At its end a thread takes no row further up, and at its top none further down")
     func limit() {
         let pin = OlderPagePin()
