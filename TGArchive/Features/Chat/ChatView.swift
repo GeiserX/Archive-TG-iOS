@@ -71,14 +71,6 @@ struct ChatView: View {
                     onScreen = ids
                     if !ids.isEmpty { visibleIDs = ids }
                 }
-                .onScrollPhaseChange { [layoutID = layout.scrollViewID] _, phase in
-                    // A busy app can miss the first of the two.
-                    if phase == .interacting || phase == .decelerating {
-                        userScrolled = true
-                        pin.takenLayout = layoutID
-                    }
-                    pin.isResting = phase == .idle
-                }
                 // A tap on the status bar scrolls without a phase, so the offset tells too.
                 .onScrollGeometryChange(for: OlderPagePin.Look.self) { [placement] geometry in
                     OlderPagePin.Look(placement: placement, geometry)
@@ -225,6 +217,16 @@ struct ChatView: View {
             .padding(.horizontal, sideMargin)
             .frame(maxWidth: .infinity)
             .id(ThreadContentID())
+        }
+        // Inside the identity below, so that one a turn takes away mid-fling cannot speak for the one after it.
+        .onScrollPhaseChange { _, phase in
+            guard layoutID == layout.scrollViewID else { return }
+            // A busy app can miss the first of the two.
+            if phase == .interacting || phase == .decelerating {
+                userScrolled = true
+                pin.takenLayout = layoutID
+            }
+            pin.isResting = phase == .idle
         }
         // Also a new one with the first page: the first offset of an empty one is its top, far from where a thread opens.
         .id(ScrollViewIdentity(layout: layout.scrollViewID, isLoaded: model.loaded))
