@@ -41,9 +41,9 @@ struct ThreadViewportTests {
         #expect(replacement !== initial, "the settled size must get a new scroll view")
     }
 
-    @Test("A reader in the middle of a tall newest message stays there on a turn, at a search hit too", arguments: [nil, 20])
-    func resizeInsideATallNewestMessage(_ anchor: Int?) async throws {
-        let lines = (1...120).map { "Line \($0)" }.joined(separator: "\\n")
+    /// A thread whose newest message is much taller than the screen.
+    private func openTall(_ anchor: Int? = nil) throws -> (HostedScreen, MockServer) {
+        let lines = (1...240).map { "Line \($0)" }.joined(separator: "\\n")
         let server = MockServer { request in
             guard request.path == "/api/chats/r/messages" else { return .init(status: 404) }
             guard request.query["before_id"] == nil, request.query["after_id"] == nil else { return .json("[]") }
@@ -56,31 +56,43 @@ struct ThreadViewportTests {
                                                     role: .anonymous, noDownload: false), client: client)
         let screen = try HostedScreen(ChatView(session: session, ref: "r", title: "Tall", anchor: anchor)
             .environment(FakeArchive.store(vault: MemoryVault())))
-        let window = screen.window
-        /// How far the middle of the message is from the middle of the thread.
-        func offset() -> CGFloat? {
-            guard let message = screen.element({ $0.contains("Line 60") }), let scroll = screen.views(UIScrollView.self).first
-            else { return nil }
-            return message.accessibilityFrame.midY - scroll.convert(scroll.bounds, to: nil).midY
-        }
-        // Hidden until the first placement is over.
-        #expect(await screen.wait { _ in offset() != nil }, "the message does not show")
+        return (screen, server)
+    }
+
+    /// How far the middle of the tall message is from the middle of the thread. None while the thread is hidden, until its
+    /// first placement is over.
+    private func offset(in screen: HostedScreen) -> CGFloat? {
+        guard let message = screen.element({ $0.contains("Line 120") }), let scroll = screen.views(UIScrollView.self).first
+        else { return nil }
+        return message.accessibilityFrame.midY - scroll.convert(scroll.bounds, to: nil).midY
+    }
+
+    /// Scrolls to the middle of the tall message, and turns the screen once the app has heard of it.
+    private func turnInTheMiddle(_ screen: HostedScreen) async throws {
+        // A scroll in the frame in which the thread shows can leave SwiftUI with the report from before it for good. A person
+        // cannot scroll then: the thread takes no touches before.
+        #expect(await screen.waitUntilItStays { offset(in: $0) != nil }, "the message does not show")
         let scroll = try #require(screen.views(UIScrollView.self).first)
         #expect(scroll.contentSize.height > 2 * scroll.bounds.height, "the message is not tall")
-        #expect(await screen.wait { _ in
-            guard let offset = offset(), abs(offset) > 1 else { return true }
-            scroll.setContentOffset(CGPoint(x: 0, y: scroll.contentOffset.y + offset), animated: false)
-            return false
-        }, "the test did not reach the middle")
-        // SwiftUI reports the rows on the screen a moment later.
-        try await Task.sleep(for: .milliseconds(300))
+        // The app has heard of the scroll once it offers the way back to the newest message, as it does for a reader.
+        #expect(await screen.scroll(scroll, until: { $0.element(String(localized: "chat.jumpToLatest")) != nil }) {
+            offset(in: screen).map { scroll.contentOffset.y + $0 }
+        }, "the app did not hear of a scroll to the middle")
+        #expect(abs(offset(in: screen) ?? .infinity) <= 2, "the thread went back before the turn")
 
-        window.frame.size = CGSize(width: window.frame.height, height: window.frame.width)
-        window.layoutIfNeeded()
+        screen.window.frame.size = CGSize(width: screen.window.frame.height, height: screen.window.frame.width)
+        screen.window.layoutIfNeeded()
         #expect(await screen.wait { $0.views(UIScrollView.self).first.map { $0 !== scroll } ?? false }, "no new scroll view")
-        // The placement scrolls more than once.
-        try await Task.sleep(for: .seconds(2))
-        #expect(abs(offset() ?? .infinity) < 40, "the reader lost the place")
+    }
+
+    @Test("A reader in the middle of a tall newest message stays there on a turn, at a search hit too", arguments: [nil, 20])
+    func resizeInsideATallNewestMessage(_ anchor: Int?) async throws {
+        let (screen, server) = try openTall(anchor)
+        defer { withExtendedLifetime(server) {} }
+        try await turnInTheMiddle(screen)
+        // The placement scrolls more than once, so the message has to stay there.
+        let isKept = await screen.waitUntilItStays(for: .seconds(1.5)) { _ in abs(offset(in: screen) ?? .infinity) < 40 }
+        #expect(isKept, "the reader lost the place, by \(offset(in: screen) ?? .infinity)")
     }
 
     private func waitForScrollView(in view: UIView, size: CGSize) async throws -> UIScrollView {
