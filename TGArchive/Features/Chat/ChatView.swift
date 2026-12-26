@@ -71,11 +71,11 @@ struct ChatView: View {
                     onScreen = ids
                     if !ids.isEmpty { visibleIDs = ids }
                 }
-                .onScrollPhaseChange { _, phase in
+                .onScrollPhaseChange { [layoutID = layout.scrollViewID] _, phase in
                     // A busy app can miss the first of the two.
                     if phase == .interacting || phase == .decelerating {
                         userScrolled = true
-                        pin.isTaken = true
+                        pin.takenLayout = layoutID
                     }
                     pin.isResting = phase == .idle
                 }
@@ -338,10 +338,10 @@ struct ChatView: View {
     /// estimate as it draws them, so one scroll can leave the message at an edge or past it. Every pass scrolls
     /// with the rows the one before drew. All passes run: a message already on screen can still sit low. A part of
     /// an album exists only once its row is drawn, so the first pass goes to the row. A caption goes below the
-    /// middle, so its photos show above it. It ends when the reader scrolls: the next pass would pull them back.
+    /// middle, so its photos show above it. It ends when the reader scrolls: the next pass would pull them back. A
+    /// placement that starts again in the same scroll view leaves them there too.
     private func place(_ id: Int) async {
-        pin.isTaken = false
-        for pass in 0..<8 where jump == nil && !pin.isTaken {
+        for pass in 0..<8 where jump == nil && pin.takenLayout != layout.scrollViewID {
             // The middle is out of the newest message's reach, and asking for it can leave a gap under it.
             if id == Self.newest {
                 if let last = model.window.messages.last?.id { scroller?.scrollTo(rowID(of: last) ?? last, anchor: .bottom) }
@@ -701,8 +701,8 @@ final class OlderPagePin {
 
     /// No finger on the thread, and no scroll running on.
     var isResting = true
-    /// The reader has scrolled since the last placement began.
-    var isTaken = false
+    /// The layout whose scroll view the reader last scrolled. A change of size brings a new one, which nobody has.
+    var takenLayout: Int?
     /// The whole thread fits on the screen, with space left.
     var isThreadShort = false
     /// Where the thread stood when SwiftUI last reported it, and after which scroll of the first placement that was.

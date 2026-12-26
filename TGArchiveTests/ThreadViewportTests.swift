@@ -140,8 +140,9 @@ struct ThreadViewportTests {
         #expect(isKept, "the reader lost the place, and sees \(screen.elements.compactMap(\.accessibilityLabel).filter { middle($0).map { abs($0) < 200 } ?? false })")
     }
 
-    @Test("A reader who scrolls right after a turn is not pulled back")
-    func scrollRightAfterATurn() async throws {
+    /// A size that changes by less than a point starts the placement again, in the same scroll view.
+    @Test("A reader who scrolls right after a turn is not pulled back", arguments: [false, true])
+    func scrollRightAfterATurn(whileTheSizeSettles: Bool) async throws {
         let (screen, server) = try openTall()
         defer { withExtendedLifetime(server) {} }
         try await turnInTheMiddle(screen)
@@ -149,11 +150,13 @@ struct ThreadViewportTests {
         // What UIKit tells of a finger, which is down for some frames: SwiftUI leaves out one that goes in the frame it came.
         let scroll = try #require(screen.views(UIScrollView.self).first)
         scroll.delegate?.scrollViewWillBeginDragging?(scroll)
-        for _ in 0..<10 {
+        for step in 0..<10 {
             scroll.setContentOffset(CGPoint(x: 0, y: scroll.contentOffset.y - 20), animated: false)
             try await Task.sleep(for: .milliseconds(20))
+            if whileTheSizeSettles { screen.window.frame.size.height += step.isMultiple(of: 2) ? 0.7 : -0.7 }
         }
         scroll.delegate?.scrollViewDidEndDragging?(scroll, willDecelerate: false)
+        #expect(screen.views(UIScrollView.self).first === scroll)
         let place = scroll.contentOffset.y
         let isKept = await screen.waitUntilItStays(for: .seconds(1.5)) { _ in abs(scroll.contentOffset.y - place) < 1 }
         #expect(isKept && abs(offset(in: screen) ?? .infinity) > 100, "it went from \(place) to \(scroll.contentOffset.y)")
