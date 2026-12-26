@@ -140,6 +140,25 @@ struct ThreadViewportTests {
         #expect(isKept, "the reader lost the place, and sees \(screen.elements.compactMap(\.accessibilityLabel).filter { middle($0).map { abs($0) < 200 } ?? false })")
     }
 
+    @Test("A reader who scrolls right after a turn is not pulled back")
+    func scrollRightAfterATurn() async throws {
+        let (screen, server) = try openTall()
+        defer { withExtendedLifetime(server) {} }
+        try await turnInTheMiddle(screen)
+        #expect(await screen.wait { _ in abs(offset(in: screen) ?? .infinity) < 40 }, "the placement did not start")
+        // What UIKit tells of a finger, which is down for some frames: SwiftUI leaves out one that goes in the frame it came.
+        let scroll = try #require(screen.views(UIScrollView.self).first)
+        scroll.delegate?.scrollViewWillBeginDragging?(scroll)
+        for _ in 0..<10 {
+            scroll.setContentOffset(CGPoint(x: 0, y: scroll.contentOffset.y - 20), animated: false)
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        scroll.delegate?.scrollViewDidEndDragging?(scroll, willDecelerate: false)
+        let place = scroll.contentOffset.y
+        let isKept = await screen.waitUntilItStays(for: .seconds(1.5)) { _ in abs(scroll.contentOffset.y - place) < 1 }
+        #expect(isKept && abs(offset(in: screen) ?? .infinity) > 100, "it went from \(place) to \(scroll.contentOffset.y)")
+    }
+
     private func waitForScrollView(in view: UIView, size: CGSize) async throws -> UIScrollView {
         let clock = ContinuousClock()
         let deadline = clock.now + .seconds(5)
