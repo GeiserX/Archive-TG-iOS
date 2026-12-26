@@ -175,7 +175,8 @@ struct ChatView: View {
     /// stack's stale estimate of the rows it has not drawn, and can rest on an empty stretch past the last row.
     private var thread: some View {
         let rows = model.window.rows(noDownload: context.noDownload)
-        let measured = Set(topRows(rows) + [pin.held?.message].compactMap(\.self))
+        let kept = layout.keptID.flatMap { id in rows.first { $0.contains(id) }?.last.id }
+        let measured = Set(topRows(rows) + [pin.held?.message, kept].compactMap(\.self))
         // Around a search hit a page can put messages anywhere, so any row on screen may have to hold the place. The first
         // placement goes by its row.
         let measuresAll = !settled || model.anchor != nil && (model.window.hasOlder || model.window.hasNewer)
@@ -339,12 +340,28 @@ struct ChatView: View {
             // The middle is out of the newest message's reach, and asking for it can leave a gap under it.
             if id == Self.newest {
                 if let last = model.window.messages.last?.id { scroller?.scrollTo(rowID(of: last) ?? last, anchor: .bottom) }
+            } else if pass > 0, let row = rowOnTheWay(to: id, pass: pass) {
+                scroller?.scrollTo(row, anchor: .center)
             } else {
-                scroll(to: id, pass: pass)
+                // The first scroll can be lost to the new scroll view's own first offset.
+                scroll(to: id, pass: isDrawn(id) ? pass : 0)
             }
             try? await Task.sleep(for: .milliseconds(150))
             if Task.isCancelled { return }
         }
+    }
+
+    private func isDrawn(_ id: Int) -> Bool {
+        model.window.rows(noDownload: context.noDownload).first { $0.contains(id) }.flatMap { pin.row($0.last.id) } != nil
+    }
+
+    /// For some rows far from the ones it has drawn, the stack's estimate is so wrong that the scroll ends elsewhere, and the
+    /// same scroll again does nothing. The rows drawn halfway to the newest message, and then nearer, correct it. Every
+    /// other pass goes there while the message is not drawn, and the next one to the message again.
+    private func rowOnTheWay(to id: Int, pass: Int) -> Int? {
+        let rows = model.window.rows(noDownload: context.noDownload)
+        guard pass.isMultiple(of: 2), !isDrawn(id), let index = rows.firstIndex(where: { $0.contains(id) }) else { return nil }
+        return rows[index + (rows.count - 1 - index) >> (pass / 2)].id
     }
 
     private func scroll(to id: Int, pass: Int) {

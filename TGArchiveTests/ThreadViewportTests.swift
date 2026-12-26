@@ -95,6 +95,51 @@ struct ThreadViewportTests {
         #expect(isKept, "the reader lost the place, by \(offset(in: screen) ?? .infinity)")
     }
 
+    /// Rows that one scroll of a new scroll view does not reach: a photo of an album, which exists only once its row is
+    /// drawn, and one that the stack looks for in the wrong place while it has not drawn the rows before it.
+    @Test("A reader far up in the thread stays there on a turn", arguments: [
+        ["That first one looks like a postcard", "A few shots from the ridge loop", "Trail report from Saturday"],
+        ["Thanks for organising, that was a great day.", "Uploaded the route file to the shared folder."],
+    ])
+    func resizeFarUp(_ rows: [String]) async throws {
+        let store = SessionStore()
+        try await store.startDemo()
+        guard case let .ready(session) = store.phase else {
+            Issue.record("the demo did not open")
+            return
+        }
+        let screen = try HostedScreen(NavigationStack {
+            ChatView(session: session, ref: "C9uWzfb7MCkzaP28_9kOKA", title: "Weekend Hikers")
+        }.environment(store))
+        func middle(_ row: String) -> CGFloat? {
+            screen.element { $0.contains(row) }.map { $0.accessibilityFrame.midY - screen.window.bounds.midY }
+        }
+        func scroll(by step: CGFloat, until isDone: () -> Bool) async throws {
+            let scroll = try #require(screen.views(UIScrollView.self).first)
+            #expect(await screen.wait { _ in
+                if isDone() { return true }
+                // At the top it rests, so that the page above can come in.
+                let next = max(-scroll.adjustedContentInset.top, scroll.contentOffset.y + step)
+                if next != scroll.contentOffset.y { scroll.setContentOffset(CGPoint(x: 0, y: next), animated: false) }
+                return false
+            }, "the test did not come to the row")
+        }
+        #expect(await screen.waitUntilItStays { _ in middle("Perfect, save me a seat") != nil }, "the thread does not show")
+        // Into the page above, so that the thread is long, and back down to the row.
+        try await scroll(by: -100) { middle("Lake loop at sunrise") != nil }
+        try await scroll(by: 100) { middle(rows[0]).map { $0 < 100 } ?? false }
+        let before = try #require(screen.views(UIScrollView.self).first)
+
+        // The row kept can be a neighbour of the first one.
+        screen.window.frame.size = CGSize(width: screen.window.frame.height, height: screen.window.frame.width)
+        screen.window.layoutIfNeeded()
+        #expect(await screen.wait { $0.views(UIScrollView.self).first.map { $0 !== before } ?? false }, "no new scroll view")
+        let isKept = await screen.waitUntilItStays(for: .seconds(1.5)) { _ in
+            rows.contains { abs(middle($0) ?? .infinity) < screen.window.bounds.height / 2 }
+        }
+        #expect(isKept, "the reader lost the place, and sees \(screen.elements.compactMap(\.accessibilityLabel).filter { middle($0).map { abs($0) < 200 } ?? false })")
+    }
+
     private func waitForScrollView(in view: UIView, size: CGSize) async throws -> UIScrollView {
         let clock = ContinuousClock()
         let deadline = clock.now + .seconds(5)
