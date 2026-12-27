@@ -3,10 +3,23 @@ import SwiftUI
 /// The saved archives while none is open: after a sign-out, and at a launch after one.
 struct ArchivesView: View {
     @Environment(SessionStore.self) private var store
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    /// As in Settings: on a wide iPad the bar's large title stands far from the card.
+    private var titleIsInForm: Bool { DeviceLayout.isPad && sizeClass == .regular }
 
     var body: some View {
         NavigationStack {
             Form {
+                if titleIsInForm {
+                    Section {
+                        Text("archives.title")
+                            .font(.largeTitle.bold())
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                }
                 SignOutNotice()
                 Section {
                     ArchiveRows(archives: store.archives) { archive in
@@ -21,6 +34,7 @@ struct ArchivesView: View {
             }
             .readableContentWidth()
             .navigationTitle(Text("archives.title"))
+            .navigationBarTitleDisplayMode(titleIsInForm ? .inline : .automatic)
             .accessibilityIdentifier("archives.list")
         }
     }
