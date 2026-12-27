@@ -130,9 +130,10 @@ struct ArchiveRacesTests {
             phone.vault.refuse([], for: "id-1")
             let store = await phone.launch()
             #expect(store.phase == .archives && Set(store.archives.map(\.id)) == ["id-0", "id-1", "id-2"])
-            #expect(store.archives.filter { $0.needsSignIn(at: phone.now) }.map(\.id).sorted() == ["id-0", "id-1"])
+            #expect(store.archives.allSatisfy { $0.needsSignIn(at: phone.now) })
             await store.open("id-2")
-            #expect(store.openArchive == "id-2", "a server without a login needs none")
+            // A server without a login needs none, as it says when it is asked.
+            try await waitFor { store.openArchive == "id-2" }
         }
     }
 
@@ -372,7 +373,10 @@ struct ArchiveRacesTests {
         phone.vault.refuse([.save, .load], for: "id-0")
         let next = await phone.launch()
         phone.vault.refuse([.save], for: "id-0")
-        if comesToFront { next.returnToFront() }
+        if comesToFront {
+            next.returnToFront()
+            #expect(next.archives[0].needsSignIn(at: phone.now), "the row says nothing of it")
+        }
         await next.open("id-0")
         #expect(next.openName == "ben" && next.adding == .signIn(home.address, prefilledToken: nil, reason: .ended, row: "id-0"))
         #expect(home.mock.requests.count == asked, "the dead login was sent")
@@ -414,6 +418,38 @@ struct ArchiveRacesTests {
         #expect(new.logouts == ["viewer_auth=late"] && store.openName == "ana" && store.archives.count == 2)
     }
 
+    @Test("R8: an open archive whose record cannot be read is signed out on its server all the same", arguments: [true, false])
+    func signOutOpenUnreadable(ofAll: Bool) async throws {
+        let phone = two()
+        let store = await phone.launch()
+        phone.vault.refuse([.load], for: "id-0")
+        if ofAll { await store.signOutOfAll() } else { await store.signOut() }
+        #expect(home.sessions.isEmpty && store.signOutUnconfirmed.isEmpty)
+    }
+
+    @Test("R8: a login that cannot be read gets no logout, and the notice says so with what its row said",
+          arguments: [true, false], [true, false])
+    func signOutUnreadable(ofAll: Bool, wasRead: Bool) async throws {
+        let phone = two()
+        if !wasRead { phone.vault.refuse([.load], for: "id-1") }
+        let store = await phone.launch()
+        phone.vault.refuse([.load], for: "id-1")
+        let name = try #require(ArchiveText.all(store.archives)["id-1"]).name
+        if ofAll { await store.signOutOfAll() } else { await store.signOut("id-1") }
+        #expect(store.signOutUnconfirmed.map(\.name) == [name] && work.logouts.isEmpty)
+        #expect(store.signOutNotice?.contains(name) == true)
+    }
+
+    @Test("R8: an ended login and an open server that cannot be read have no session left to speak of")
+    func signOutNothingLeft() async throws {
+        let open = ArchiveServer(isOpen: true)
+        let phone = Phone([home.saved("ana"), work.saved("ben", expires: .distantPast), open.saved("", role: .anonymous)])
+        let store = await phone.launch()
+        phone.vault.refuse([.load])
+        await store.signOutOfAll()
+        #expect(store.signOutUnconfirmed.isEmpty && home.sessions.isEmpty)
+    }
+
     // MARK: - Servers and clocks
 
     @Test("R15: the first session of an open server has the server's word about downloads too, and silence keeps them off",
@@ -432,6 +468,56 @@ struct ArchiveRacesTests {
         try await store.connect(open.url)
         if throughLogin { try await store.signIn(username: "ana", password: "right") }
         #expect(store.open?.stored.role == .anonymous && store.open?.noDownload == (noDownload != "false"))
+    }
+
+    @Test("R5: an open server that begins to ask for a login stays \"Sign in again\", until it is open again or someone signs in",
+          arguments: [true, false])
+    func openServerCloses(opensAgain: Bool) async throws {
+        let open = ArchiveServer(isOpen: true)
+        let phone = Phone([open.saved("", role: .anonymous), work.saved("ben")])
+        open.special { $0.path == "/api/auth/check" && $0.cookie == nil ? .json(#"{"authenticated": false, "auth_required": true}"#) : nil }
+        for _ in 0..<2 {
+            let store = await phone.launch()
+            #expect(store.phase == .signIn(open.address, prefilledToken: nil, reason: .ended))
+            #expect(store.archives.map { $0.needsSignIn(at: phone.now) } == [true, false])
+        }
+        let store = await phone.launch()
+        if opensAgain {
+            open.special(nil)
+            await store.open("id-1")
+            await store.open("id-0")
+            try await waitFor { store.openArchive == "id-0" }
+            #expect(store.adding == nil && store.open?.noDownload == false)
+            #expect(await phone.launch().openArchive == "id-0")
+        } else {
+            open.special { request in
+                switch request.path {
+                case "/api/login": .json(#"{"success": true}"#, headers: ["Set-Cookie": "viewer_auth=new; Path=/"])
+                case "/api/auth/check" where request.cookie != nil:
+                    .json(#"{"authenticated": true, "auth_required": true, "username": "ana", "role": "viewer"}"#)
+                default: .json(#"{"authenticated": false, "auth_required": true}"#)
+                }
+            }
+            try await store.signIn(username: "ana", password: "right")
+        }
+        #expect(store.archives.count == 2 && store.archives.allSatisfy { !$0.needsSignIn(at: phone.now) })
+    }
+
+    @Test("R5: a tap on the open archive whose cookie has expired leads to its sign-in")
+    func openOneExpired() async throws {
+        let phone = Phone([home.saved("ana", expires: Date().addingTimeInterval(86_400)), work.saved("ben")])
+        let ahead = Mutex(0.0)
+        let store = SessionStore(vault: phone.vault, defaults: phone.defaults, configuration: MockServer.configuration(),
+                                 cache: phone.cache, files: phone.files,
+                                 now: { Date().addingTimeInterval(ahead.withLock { $0 }) })
+        await store.restore()
+        await store.open("id-0")
+        #expect(store.openName == "ana")
+        try phone.leaveAFile()
+        ahead.withLock { $0 = 172_800 }
+        await store.open("id-0")
+        #expect(store.phase == .signIn(home.address, prefilledToken: nil, reason: .expired) && store.phaseArchive?.id == "id-0")
+        #expect(phone.vault.records["id-0"]?.cookie == nil && !phone.hasFiles && home.logouts.isEmpty && home.checks == 1)
     }
 
     @Test("R6: the account name of one server is not offered to a saved archive of another")

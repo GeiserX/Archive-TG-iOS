@@ -71,6 +71,8 @@ struct SavedArchive: Identifiable, Hashable, Sendable {
     /// Nil while the Keychain does not let the app read it. The row stays, so that nothing looks lost.
     let login: StoredSession?
     private let hasCookie: Bool
+    /// The list says that its session is over.
+    var hasEnded = false
 
     init(id: String, record: StoredSession?) {
         self.id = id
@@ -84,8 +86,8 @@ struct SavedArchive: Identifiable, Hashable, Sendable {
 
     /// Its session is over: ended by the server, or past its date.
     func needsSignIn(at now: Date) -> Bool {
-        guard let login, login.role != .anonymous else { return false }
-        return !hasCookie || login.isExpired(at: now)
+        guard let login else { return false }
+        return hasEnded || login.role != .anonymous && (!hasCookie || login.isExpired(at: now))
     }
 
     func endReason(at now: Date) -> EndReason { login?.isExpired(at: now) == true ? .expired : .ended }
@@ -101,7 +103,7 @@ struct ArchiveList: Codable, Equatable, Sendable {
     var ids: [String] = []
     /// The one a launch opens, or none.
     var open: String?
-    /// Logins whose session is over while the record may still hold its cookie.
+    /// Logins whose session is over while the record may still hold its cookie, and open servers that now ask for a login.
     var dead: [String] = []
     /// The cache and the files on this device can be of another archive than the one that is open.
     var isCleanupDue = false

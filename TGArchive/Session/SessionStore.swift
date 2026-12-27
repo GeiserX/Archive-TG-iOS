@@ -133,7 +133,8 @@ final class SessionStore {
 
     /// An archive whose server did not confirm its sign-out, named as its row was.
     struct Unconfirmed: Equatable, Sendable {
-        let server: ServerAddress
+        /// Nil when this device never gave the login.
+        let server: ServerAddress?
         let name: String
     }
 
@@ -148,7 +149,7 @@ final class SessionStore {
     private(set) var signOutUnconfirmed: [Unconfirmed] = []
 
     /// The saved logins, in the order they were added.
-    var archives: [SavedArchive] { list.ids.map { rows[$0] ?? SavedArchive(id: $0, record: nil) } }
+    var archives: [SavedArchive] { list.ids.map(row) }
     /// The one that is open now.
     var openArchive: String? { if let session, !session.isDemo { session.stored.id } else { nil } }
     /// The archive that the sign-in screen is about, when it is about a saved one.
@@ -245,7 +246,12 @@ final class SessionStore {
 
     private var session: Session? { if case let .ready(session) = phase { session } else { nil } }
 
-    func archive(_ id: String) -> SavedArchive? { list.ids.contains(id) ? rows[id] ?? SavedArchive(id: id, record: nil) : nil }
+    func archive(_ id: String) -> SavedArchive? { list.ids.contains(id) ? row(id) : nil }
+    private func row(_ id: String) -> SavedArchive {
+        var row = rows[id] ?? SavedArchive(id: id, record: nil)
+        row.hasEnded = list.dead.contains(id)
+        return row
+    }
 
     // MARK: - Launch
 
@@ -370,7 +376,9 @@ final class SessionStore {
     /// The app is in front again: what this device did not give before can be there now.
     func returnToFront() {
         for id in list.ids where rows[id]?.login == nil {
-            if let record = (try? vault.load(id)) ?? nil { rows[id] = SavedArchive(id: id, record: record) }
+            guard let record = (try? vault.load(id)) ?? nil else { continue }
+            rows[id] = SavedArchive(id: id, record: record)
+            if isOver(record, id: id) { removeCookie(of: id) }
         }
     }
 
@@ -386,6 +394,7 @@ final class SessionStore {
             phase = .signIn(archive.login!.server, prefilledToken: nil, reason: archive.endReason(at: now()))
             signInRow = id
             await tearDown { await self.wipe(client: nil) }
+            askWhetherOpenAgain(archive)
             return
         }
         // The session can be there and not readable now, so everything of it stays.
@@ -399,7 +408,7 @@ final class SessionStore {
 
     /// No request is sent for such a login. The row can have missed it while its record could not be read.
     private func isOver(_ record: StoredSession, id: String) -> Bool {
-        record.role != .anonymous && list.dead.contains(id) || SavedArchive(id: id, record: record).needsSignIn(at: now())
+        list.dead.contains(id) || SavedArchive(id: id, record: record).needsSignIn(at: now())
     }
 
     private var nothingOpen: Phase { list.ids.isEmpty ? .connect : .archives }
@@ -414,8 +423,13 @@ final class SessionStore {
     /// Switches to a saved archive. No server hears of it but its own. One whose session is over asks for a new sign-in,
     /// over the archive that is open, if there is one.
     func open(_ id: String) async {
-        guard let archive = archive(id), phase != .restoring else { return }
-        if openArchive == id { return }
+        guard phase != .restoring else { return }
+        guard let archive = archive(id) else { return }
+        if openArchive == id {
+            // Its cookie can have expired since it was opened.
+            if archive.needsSignIn(at: now()) { await sessionEnded() }
+            return
+        }
         turn += 1
         if archive.needsSignIn(at: now()) {
             removeCookie(of: id)
@@ -461,6 +475,23 @@ final class SessionStore {
         } else {
             phase = .signIn(login.server, prefilledToken: nil, reason: reason)
             signInRow = archive.id
+        }
+        askWhetherOpenAgain(archive)
+    }
+
+    /// A server without a login that began to ask for one can have stopped. While its sign-in shows it is asked, and when
+    /// it is open again so is the archive.
+    private func askWhetherOpenAgain(_ archive: SavedArchive) {
+        guard archive.isOpenServer, let server = archive.login?.server, checkHolds.error(for: server) == nil else { return }
+        let mine = turn
+        Task {
+            let probe = makePassingClient(server)
+            defer { probe.urlSession.finishTasksAndInvalidate() }
+            guard let check: AuthCheck = try? await probe.get(.authCheck), !check.authRequired,
+                  mine == turn, !isSigningIn, signInArchive?.id == archive.id,
+                  update({ $0.dead.removeAll { $0 == archive.id } }) == .yes else { return }
+            adding = nil
+            await open(archive.id)
         }
     }
 
@@ -770,7 +801,7 @@ final class SessionStore {
         var record = login
         (record.id, record.added) = (id, now())
         let old = Set([row].compactMap(\.self) + sameLogins(as: record)).filter { archive($0) != nil }
-        let replaced = old.compactMap(leaving)
+        let replaced = old.compactMap { ending($0).login }
         do {
             try vault.save(record, as: id)
             guard try vault.load(id) == record else { throw SessionError.notSaved }
@@ -875,7 +906,7 @@ final class SessionStore {
 
     /// Ends a saved login without opening it. Only its own server is asked, and only when there is a session to end.
     private func signOutClosed(_ archive: SavedArchive) async {
-        let login = leaving(archive.id), name = name(of: archive.id)
+        let (login, isUnknown) = ending(archive.id), name = name(of: archive.id)
         guard takeOut(archive.id) else { return }
         signOutUnconfirmed = []
         if case let .signIn(_, _, _, row) = adding, row == archive.id { cancelAdding() }
@@ -884,21 +915,28 @@ final class SessionStore {
             signInRow = nil
             phase = nothingOpen
         }
-        if let login, !(await logout(login)) { signOutUnconfirmed.append(.init(server: login.server, name: name)) }
+        let isEnded = if let login { await logout(login) } else { !isUnknown }
+        if !isEnded { signOutUnconfirmed.append(.init(server: login?.server ?? archive.login?.server, name: name)) }
     }
 
-    /// The record of a login that is about to be deleted, with the cookie its server is to end. Nil when no session is left
-    /// to end, or when the Keychain does not give it.
-    private func leaving(_ id: String) -> StoredSession? {
-        guard let record = (try? vault.load(id)) ?? nil, !isOver(record, id: id) else { return nil }
-        return record
+    /// What is left on the server of a login that is about to be deleted: the record with the cookie to end, or nil when
+    /// its session is over. `isUnknown` when the Keychain does not give it, so that nobody can end a session there.
+    private func ending(_ id: String) -> (login: StoredSession?, isUnknown: Bool) {
+        let open = session?.stored.id == id ? session?.stored : nil
+        if let record = open ?? (try? vault.load(id)) ?? nil { return (isOver(record, id: id) ? nil : record, false) }
+        let row = row(id)
+        return (nil, !(row.hasEnded || row.isOpenServer || row.needsSignIn(at: now())))
     }
 
     /// Ends every saved login. One write puts them all out of use, so an app that is closed right after it brings none back;
     /// when that write fails nobody is signed out. The servers are asked together, and a dead one holds up no other.
     func signOutOfAll() async {
         guard !list.ids.isEmpty else { return }
-        let logins = list.ids.compactMap { id in leaving(id).map { ($0, Unconfirmed(server: $0.server, name: name(of: id))) } }
+        let logins = list.ids.compactMap { id -> (login: StoredSession?, notice: Unconfirmed)? in
+            let (login, isUnknown) = ending(id)
+            guard login != nil || isUnknown else { return nil }
+            return (login, Unconfirmed(server: login?.server ?? row(id).login?.server, name: name(of: id)))
+        }
         let open = session, ids = list.ids
         guard update({
             $0.remove(ids)
@@ -918,12 +956,12 @@ final class SessionStore {
         await tearDown {
             await self.stopWork()
             let silent = await withTaskGroup(of: Int?.self) { group in
-                for (place, login) in logins.enumerated() { group.addTask { await self.logout(login.0) ? nil : place } }
+                for (place, login) in logins.enumerated() { group.addTask { if let login = login.login, await self.logout(login) { nil } else { place } } }
                 var silent: [Int] = []
                 for await place in group { if let place { silent.append(place) } }
                 return silent.sorted()
             }
-            self.signOutUnconfirmed = silent.map { logins[$0].1 }
+            self.signOutUnconfirmed = silent.map { logins[$0].notice }
             await self.wipe(client: open?.client)
         }
     }
@@ -954,7 +992,7 @@ final class SessionStore {
         if let client, client !== session.client { return }
         rechecking?.cancel()
         connectionProblem = nil
-        phase = .signIn(session.stored.server, prefilledToken: nil, reason: .ended)
+        phase = .signIn(session.stored.server, prefilledToken: nil, reason: session.stored.isExpired(at: now()) ? .expired : .ended)
         signInRow = session.stored.id
         update(evenUnsaved: true) { $0.isCleanupDue = true }
         if let id = session.stored.id { removeCookie(of: id) }
@@ -1049,6 +1087,7 @@ final class SessionStore {
 
     /// The session is over, so its cookie goes. The rest of the record stays for the row and for the next sign-in. Noted
     /// first: when the Keychain refuses, or the app is closed before it, each launch tries again and none uses the cookie.
+    /// An open server has no cookie to miss, so there the note itself stays.
     private func removeCookie(of id: String) {
         update(evenUnsaved: true) { if !$0.dead.contains(id) { $0.dead.append(id) } }
         if var login = rows[id]?.login {
@@ -1056,12 +1095,13 @@ final class SessionStore {
             rows[id] = SavedArchive(id: id, record: login)
         }
         do {
-            if var record = try vault.load(id), record.cookie != nil {
-                record.cookie = nil
+            var record = try vault.load(id)
+            if record?.cookie != nil {
+                record?.cookie = nil
                 rows[id] = SavedArchive(id: id, record: record)
-                try vault.save(record, as: id)
+                if let record { try vault.save(record, as: id) }
             }
-            update { $0.dead.removeAll { $0 == id } }
+            if record?.role != .anonymous { update { $0.dead.removeAll { $0 == id } } }
         } catch {
             Self.log.error("keychain write failed: \(String(describing: error), privacy: .public)")
         }
