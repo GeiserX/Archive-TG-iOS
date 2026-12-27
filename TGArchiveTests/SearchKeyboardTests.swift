@@ -47,6 +47,18 @@ struct SearchKeyboardTests {
         await nextTurns()
     }
 
+    /// Until the field has the focus and its search has opened to the end. UIKit gives the focus back later only to a search
+    /// that was open when the next screen came.
+    private static func waitForOpenSearch(_ navigation: UINavigationController, in screen: HostedScreen) async {
+        let isOpen = await screen.wait { _ in
+            guard let search = navigation.topViewController?.navigationItem.searchController else { return false }
+            return search.isActive && search.searchBar.searchTextField.isFirstResponder
+                && !search.isBeingPresented && search.transitionCoordinator == nil && navigation.transitionCoordinator == nil
+        }
+        #expect(isOpen, "the search does not open")
+        await nextTurns()
+    }
+
     /// What was put on the main queue has run, and what that put there too.
     private static func nextTurns() async {
         for _ in 0..<2 {
@@ -108,6 +120,7 @@ struct SearchKeyboardTests {
             let asked = server.requests(to: "/api/chats").map { $0.query["search"] ?? "" }
             #expect(isFiltered, "the list is not filtered. Words the server was asked for: \(asked)")
         }
+        await Self.waitForOpenSearch(navigation, in: screen)
         // Longer than the pause before a search, so a keyboard that goes away while someone types shows here.
         try await Task.sleep(for: .milliseconds(500))
         var focus = ["before the tap: \(typed.isFirstResponder)"]
@@ -148,7 +161,7 @@ struct SearchKeyboardTests {
 
         let first = try #require(field())
         #expect(first.becomeFirstResponder())
-        try await Task.sleep(for: .milliseconds(500))
+        await Self.waitForOpenSearch(navigation, in: screen)
         // As a user who closes the keyboard first. With the return over two screens it is still open at the push.
         if !atOnce { #expect(first.resignFirstResponder()) }
         #expect(try #require(row(Way.archived.row)).accessibilityActivate())
@@ -264,7 +277,7 @@ struct SearchKeyboardTests {
         #expect(await screen.wait { _ in field()?.window != nil })
         let returning = field()
         #expect(returning?.becomeFirstResponder() == true)
-        try await Task.sleep(for: .milliseconds(500))
+        await Self.waitForOpenSearch(navigation, in: screen)
         path.screens = [1]
         try await Self.settle(navigation, at: 2, in: screen)
         let focus = Counter()

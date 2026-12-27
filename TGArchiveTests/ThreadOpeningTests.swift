@@ -230,8 +230,9 @@ struct ThreadOpeningTests {
         #expect((0..<80).contains(view.maxY - first.maxY), "the hit is at \(first), not at the bottom of \(view)")
         if late == .scrolled {
             sight.stop()
-            scroll.setContentOffset(CGPoint(x: 0, y: scroll.contentOffset.y - 900), animated: false)
-            try await Task.sleep(for: .milliseconds(300))
+            #expect(await screen.waitUntilItStays(for: .milliseconds(500)) { $0.element { $0.hasPrefix("Message \(hit).") } != nil })
+            let up = scroll.contentOffset.y - 900
+            #expect(await screen.scroll(scroll, until: { _ in true }) { up }, "the thread does not go up")
             let read = screen.elements.first {
                 $0.accessibilityLabel?.hasPrefix("Message ") == true && view.contains($0.accessibilityFrame)
             }?.accessibilityLabel?.dropFirst("Message ".count).prefix { $0 != "." }

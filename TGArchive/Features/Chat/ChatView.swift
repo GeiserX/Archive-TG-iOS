@@ -71,24 +71,16 @@ struct ChatView: View {
                     onScreen = ids
                     if !ids.isEmpty { visibleIDs = ids }
                 }
-                .onScrollPhaseChange { _, phase in
-                    if phase == .interacting { userScrolled = true }
-                    pin.isResting = phase == .idle
-                }
                 // A tap on the status bar scrolls without a phase, so the offset tells too.
                 .onScrollGeometryChange(for: OlderPagePin.Look.self) { [placement] geometry in
                     OlderPagePin.Look(placement: placement, geometry)
                 } action: { old, new in
                     pin.look = new
                     if new.offset != old.offset { pin.moved() }
-                }
-                .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y <= 1 - $0.contentInsets.top } action: { _, isAtTop in
-                    self.isAtTop = isAtTop
-                }
-                .onScrollGeometryChange(for: Bool.self) {
-                    $0.contentSize.height - $0.visibleRect.maxY > $0.containerSize.height
-                } action: { _, isFar in
-                    isFarFromEnd = isFar
+                    // Both from this report, which comes with every move. A report of one value alone can end with an old one,
+                    // and SwiftUI sends no other until the value changes again.
+                    if isAtTop != new.isAtTop { isAtTop = new.isAtTop }
+                    if isFarFromEnd != new.isFarFromEnd { isFarFromEnd = new.isFarFromEnd }
                 }
                 // The size of the gap, so that the first page reports it even when it stays a gap.
                 .onScrollGeometryChange(for: CGFloat.self) { max(0, $0.bounds.height - $0.contentSize.height) } action: { _, gap in
@@ -117,6 +109,9 @@ struct ChatView: View {
                                closeNotice: { model.forgetMissedAnchor() }, retry: retry)
         .navigationTitle(Text(verbatim: navigationTitle))
         .navigationBarTitleDisplayMode(.inline)
+        // Solid: words that went under the system's glass showed as a blurred ghost behind the title.
+        .toolbarBackground(Color.threadBackground, for: .navigationBar)
+        .toolbarBackgroundVisibility(.visible, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 ChatHeader(title: navigationTitle, chat: chat, ref: model.ref,
@@ -172,7 +167,8 @@ struct ChatView: View {
     /// stack's stale estimate of the rows it has not drawn, and can rest on an empty stretch past the last row.
     private var thread: some View {
         let rows = model.window.rows(noDownload: context.noDownload)
-        let measured = Set(topRows(rows) + [pin.held?.message].compactMap(\.self))
+        let kept = layout.keptID.flatMap { id in rows.first { $0.contains(id) }?.last.id }
+        let measured = Set(topRows(rows) + [pin.held?.message, kept].compactMap(\.self))
         // Around a search hit a page can put messages anywhere, so any row on screen may have to hold the place. The first
         // placement goes by its row.
         let measuresAll = !settled || model.anchor != nil && (model.window.hasOlder || model.window.hasNewer)
@@ -187,14 +183,15 @@ struct ChatView: View {
                 }
                 ForEach(rows) { row in
                     MessageRow(row: row, context: context, showsSenders: model.showsSenders, topicID: model.topicID,
-                               anchor: model.anchor)
+                               anchor: model.anchor, endRoom: ReadableWidth.threadSide - 8 - sideMargin)
                         .onGeometryChange(for: OlderPagePin.Row?.self) { geometry in
-                            measuresAll || measured.contains(row.last.id) ? OlderPagePin.Row(message: row.last.id, in: geometry) : nil
+                            let place = OlderPagePin.Row(message: row.last.id, in: geometry)
+                            return measuresAll || place.isTall || measured.contains(row.last.id) ? place : nil
                         } action: { place in
-                            pin.measure(row.last.id, at: place, layout: layoutID)
+                            pin.measure(row.id, at: place, layout: layoutID)
                         }
                         // The lazy stack let go of it, so where it was says nothing any more.
-                        .onDisappear { pin.measure(row.last.id, at: nil, layout: layoutID) }
+                        .onDisappear { pin.measure(row.id, at: nil, layout: layoutID) }
                 }
                 // There from the start: coming in only once the thread shows, it could move a hit that stands on it.
                 if model.window.hasNewer {
@@ -213,8 +210,19 @@ struct ChatView: View {
             .scrollTargetLayout()
             // On an iPad the bubbles keep to a centred column, so the two sides of a chat stay near each other.
             .frame(maxWidth: DeviceLayout.isPad ? ReadableWidth.thread : nil)
+            .padding(.horizontal, sideMargin)
             .frame(maxWidth: .infinity)
             .id(ThreadContentID())
+        }
+        // Inside the identity below, so that one a turn takes away mid-fling cannot speak for the one after it.
+        .onScrollPhaseChange { _, phase in
+            guard layoutID == layout.scrollViewID else { return }
+            // A busy app can miss the first of the two.
+            if phase == .interacting || phase == .decelerating {
+                userScrolled = true
+                pin.takenLayout = layoutID
+            }
+            pin.isResting = phase == .idle
         }
         // Also a new one with the first page: the first offset of an empty one is its top, far from where a thread opens.
         .id(ScrollViewIdentity(layout: layout.scrollViewID, isLoaded: model.loaded))
@@ -226,14 +234,29 @@ struct ChatView: View {
         .onChange(of: layout.scrollViewID) { pin.isResting = true }
     }
 
+    /// The iPad's margin beside the bubbles. An iPhone has none, so there our own messages end before the jump button.
+    private var sideMargin: CGFloat {
+        DeviceLayout.isPad ? ReadableWidth.threadMargin(container: layout.laidOutSize?.width ?? 0) : 0
+    }
+
+    /// In place of a message for a thread that rests at its newest one, where a chat opens: it stays there. In the middle
+    /// of a tall newest message, the message itself is kept as any other.
+    private static let newest = Int.max
+    private var restsAtNewest: Bool { !model.window.hasNewer && pin.look.isAtNewest }
+
     private var resizeTarget: Int? {
         // Before the first page is placed there is nothing to keep. Keep a search hit until the user scrolls
         // away from it, then keep the middle visible message.
         guard settled else { return nil }
+        let tall = pin.tallMessageInTheMiddle
         if let anchor = model.anchor, let row = rowID(of: anchor),
-           !userScrolled || visibleIDs.isEmpty || visibleIDs.contains(row) {
-            return anchor
+           !userScrolled || tall == nil && (visibleIDs.isEmpty || visibleIDs.contains(row)) {
+            return anchor == model.window.messages.last?.id && restsAtNewest ? Self.newest : anchor
         }
+        // The visible rows can still be those of the lazy stack's first guess then, and SwiftUI reports no others before a
+        // scroll.
+        if restsAtNewest { return Self.newest }
+        if let tall { return tall }
         return visibleIDs.isEmpty ? nil : visibleIDs[visibleIDs.count / 2]
     }
 
@@ -313,13 +336,34 @@ struct ChatView: View {
     /// estimate as it draws them, so one scroll can leave the message at an edge or past it. Every pass scrolls
     /// with the rows the one before drew. All passes run: a message already on screen can still sit low. A part of
     /// an album exists only once its row is drawn, so the first pass goes to the row. A caption goes below the
-    /// middle, so its photos show above it.
+    /// middle, so its photos show above it. It ends when the reader scrolls: the next pass would pull them back. A
+    /// placement that starts again in the same scroll view leaves them there too.
     private func place(_ id: Int) async {
-        for pass in 0..<8 where jump == nil {
-            scroll(to: id, pass: pass)
+        for pass in 0..<8 where jump == nil && pin.takenLayout != layout.scrollViewID {
+            // The middle is out of the newest message's reach, and asking for it can leave a gap under it.
+            if id == Self.newest {
+                if let last = model.window.messages.last?.id { scroller?.scrollTo(rowID(of: last) ?? last, anchor: .bottom) }
+            } else {
+                let rows = model.window.rows(noDownload: context.noDownload)
+                let isDrawn = rows.first { $0.contains(id) }.flatMap { pin.row($0.last.id) } != nil
+                if pass > 0, !isDrawn, let row = rowOnTheWay(to: id, pass: pass, in: rows) {
+                    scroller?.scrollTo(row, anchor: .center)
+                } else {
+                    // The first scroll can be lost to the new scroll view's own first offset.
+                    scroll(to: id, pass: isDrawn ? pass : 0)
+                }
+            }
             try? await Task.sleep(for: .milliseconds(150))
             if Task.isCancelled { return }
         }
+    }
+
+    /// For some rows far from the ones it has drawn, the stack's estimate is so wrong that the scroll ends elsewhere, and the
+    /// same scroll again does nothing. The rows drawn halfway to the newest message, and then nearer, correct it. Every
+    /// other pass goes there while the message is not drawn, and the next one to the message again.
+    private func rowOnTheWay(to id: Int, pass: Int, in rows: [ThreadRow]) -> Int? {
+        guard pass.isMultiple(of: 2), let index = rows.firstIndex(where: { $0.contains(id) }) else { return nil }
+        return rows[index + (rows.count - 1 - index) >> (pass / 2)].id
     }
 
     private func scroll(to id: Int, pass: Int) {
@@ -542,24 +586,27 @@ struct ChatView: View {
         }
     }
 
-    /// While newer messages are not loaded, and wherever the newest is more than a screen away. It can stand on a
-    /// message, so its ground lets no words through.
+    /// While newer messages are not loaded, and wherever the newest is more than a screen away. It stands
+    /// at the side that the bubbles leave free.
     @ViewBuilder
     private var jumpButton: some View {
         if settled && (model.window.hasNewer || isFarFromEnd) {
             Button {
                 jumpToLatest()
             } label: {
-                Label("chat.jumpToLatest", systemImage: "chevron.down")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(Color.incomingBubble, in: Capsule())
-                    .overlay { Capsule().strokeBorder(Color.bubbleMeta.opacity(0.4)) }
-                    .contentShape(Capsule())
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 17, weight: .semibold))
+                    .frame(width: 40, height: 40)
+                    .background(Color.incomingBubble, in: Circle())
+                    .overlay { Circle().strokeBorder(Color.bubbleMeta.opacity(0.4)) }
+                    // The 44 points that a finger needs.
+                    .padding(2)
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .padding()
+            .padding(.trailing, 2)
+            .padding(.bottom, 14)
+            .accessibilityLabel(Text("chat.jumpToLatest"))
             .accessibilityIdentifier("chat.jumpToLatest")
         }
     }
@@ -632,8 +679,14 @@ final class OlderPagePin {
             return UnitPoint(x: 0.5, y: abs(free) < 1 ? 0 : (top + self.height - height) / free)
         }
 
+        /// More than twice as high as the view. Half of it is never in view, so SwiftUI does not report it as visible.
+        var isTall: Bool { height > 2 * viewHeight }
+
         /// Some of it is in view.
         var isOnScreen: Bool { top < viewHeight && top + height > 0 }
+
+        /// How far its middle is from the middle of the view.
+        fileprivate var offCentre: CGFloat { abs(top + height / 2 - viewHeight / 2) }
 
         /// At the same place on the screen, to the point.
         func isWhere(_ other: Row) -> Bool {
@@ -646,6 +699,8 @@ final class OlderPagePin {
 
     /// No finger on the thread, and no scroll running on.
     var isResting = true
+    /// The layout whose scroll view the reader last scrolled. A change of size brings a new one, which nobody has.
+    var takenLayout: Int?
     /// The whole thread fits on the screen, with space left.
     var isThreadShort = false
     /// Where the thread stood when SwiftUI last reported it, and after which scroll of the first placement that was.
@@ -655,6 +710,10 @@ final class OlderPagePin {
         /// It can scroll no further up, or down, or is past that already. A thread shorter than the screen can do neither.
         var isAtTop = false
         var isAtEnd = false
+        /// The last message rests at the bottom, with or without the thread's padding of 8 points under it.
+        var isAtNewest = false
+        /// The newest message is more than a screen below.
+        var isFarFromEnd = false
     }
 
     var look = Look()
@@ -667,30 +726,34 @@ final class OlderPagePin {
 
     /// The row to put back, from just before a page is added until it is in place.
     var held: Row?
-    /// The rows drawn now, by their last message, in one scroll view.
-    private var rows: [Int: Row] = [:]
+    /// The rows drawn now, in one scroll view, by the id that `ForEach` knows them by. A page can change a row's last
+    /// message while SwiftUI keeps its view, which then never says that the old one is gone. The latest report comes last:
+    /// while two rows become one, or one becomes two, two of them can name the same message until both have reported.
+    private var rows: [(id: Int, row: Row)] = []
     private var layout = 0
 
     /// Notes where a row is, or that it is gone. A new scroll view starts with nothing, and an old one that still
     /// reports is not heard.
-    func measure(_ message: Int, at row: Row?, layout: Int) {
+    func measure(_ id: Int, at row: Row?, layout: Int) {
         guard layout >= self.layout else { return }
         if layout > self.layout {
             self.layout = layout
-            rows = [:]
+            rows = []
         }
-        rows[message] = row
+        rows.removeAll { $0.id == id }
+        if let row { rows.append((id, row)) }
     }
 
-    func row(_ message: Int) -> Row? { rows[message] }
+    /// The row whose last message this is, by the latest report.
+    func row(_ message: Int) -> Row? { rows.last { $0.row.message == message }?.row }
 
-    func height(of message: Int) -> CGFloat? { rows[message]?.height }
+    func height(of message: Int) -> CGFloat? { row(message)?.height }
 
     /// Where the thread has to stay, because no scroll brings the row nearer to that share of the view's height: at its end
     /// when the row is too low there, at its top when it is too high. When any part of the row can be meant, all of it has
     /// to be.
     func limit(for message: Int, at share: CGFloat, anyPart: Bool = false) -> UnitPoint? {
-        guard let row = rows[message] else { return nil }
+        guard let row = row(message) else { return nil }
         let way = row.top + share * (row.height - row.viewHeight)
         let highest = anyPart ? row.top - share * row.viewHeight : way
         let lowest = anyPart ? row.top + row.height - share * row.viewHeight : way
@@ -698,21 +761,31 @@ final class OlderPagePin {
         return look.isAtEnd && highest > 1 ? .bottom : nil
     }
 
+    /// The tall message across the middle of the view.
+    var tallMessageInTheMiddle: Int? {
+        rows.map(\.row).first { (row: Row) in
+            row.isTall && row.top < row.viewHeight / 2 && row.top + row.height > row.viewHeight / 2
+        }?.message
+    }
+
     /// Some of the row is in view.
     func isOnScreen(_ message: Int) -> Bool {
-        rows[message]?.isOnScreen ?? false
+        row(message)?.isOnScreen ?? false
     }
 
     /// The row's bottom is where it was.
     func isBack(_ row: Row) -> Bool {
-        rows[row.message].map { abs($0.top + $0.height - row.top - row.height) < 1 } ?? false
+        self.row(row.message).map { abs($0.top + $0.height - row.top - row.height) < 1 } ?? false
     }
 
     /// Holds the first of the candidates that is drawn and is not nearly as high as the view. A search hit comes before
     /// them while it is on screen. The stack can still draw it after it left, and then it says nothing about what is seen.
+    /// With no candidate drawn it holds the row nearest the middle of the view.
     func hold(_ candidates: [Int], hit: Int? = nil) {
         let first = hit.flatMap { isOnScreen($0) ? [$0] : nil } ?? []
-        let drawn = (first + candidates).compactMap { rows[$0] }
+        var drawn = (first + candidates).compactMap(row)
+        // Right after a page SwiftUI can still name only rows that are gone.
+        if drawn.isEmpty { drawn = rows.map(\.row).filter(\.isOnScreen).sorted { $0.offCentre < $1.offCentre } }
         held = drawn.first { $0.free >= 20 } ?? drawn.max { $0.free < $1.free }
     }
 }
@@ -722,7 +795,9 @@ private extension OlderPagePin.Look {
         let top = -geometry.contentInsets.top
         let end = max(top, top + geometry.contentSize.height - geometry.containerSize.height)
         self.init(placement: placement, offset: geometry.contentOffset.y,
-                  isAtTop: geometry.contentOffset.y < top + 1, isAtEnd: geometry.contentOffset.y > end - 1)
+                  isAtTop: geometry.contentOffset.y < top + 1, isAtEnd: geometry.contentOffset.y > end - 1,
+                  isAtNewest: geometry.contentOffset.y > end - 9,
+                  isFarFromEnd: geometry.contentSize.height - geometry.visibleRect.maxY > geometry.containerSize.height)
     }
 }
 

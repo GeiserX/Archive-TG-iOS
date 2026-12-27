@@ -302,30 +302,27 @@ struct HitPlaceTests {
     @Test("Once the hit is scrolled away, the message in the middle of the screen stays")
     func scrolledAway() async throws {
         let forum = Forum(first: 40, place: 19, under: 25)
-        let (screen, _) = try open(forum) { Self.slow($0, 1.5) }
-        #expect(await screen.wait { frame(forum.hit, in: $0) != nil })
-        try await Task.sleep(for: .seconds(1.4))
+        let gate = MockServer.Gate()
+        let (screen, _) = try open(forum) { Self.held($0, gate) }
+        #expect(await screen.waitUntilItStays { frame(forum.hit, in: $0) != nil })
         let scroll = try #require(screen.views(UIScrollView.self).first)
         // The end moves while the rows on the way are drawn.
-        for _ in 0..<6 {
-            let end = scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height
-            scroll.setContentOffset(CGPoint(x: 0, y: end), animated: false)
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        #expect(!isInView(forum.hit, in: screen), "the hit is still on screen")
+        #expect(await screen.scroll(scroll, until: { !isInView(forum.hit, in: $0) }) {
+            scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height - 1
+        }, "the hit is still on screen")
         let shown = (1...forum.first).compactMap { id in frame(id, in: screen).map { (id: id, frame: $0) } }
             .filter { screen.window.bounds.contains($0.frame) }.sorted { $0.frame.minY < $1.frame.minY }
         try #require(shown.count > 6)
+        gate.open()
 
         // The second topic's next messages go between the ones on screen.
         let new = forum.hit + 1...forum.first + 40
-        for _ in 0..<300 where !new.contains(where: { frame($0, in: screen) != nil }) { try await Task.sleep(for: .milliseconds(20)) }
-        try await Task.sleep(for: .seconds(1))
-        #expect(new.contains { frame($0, in: screen) != nil }, "the late page is not in")
+        #expect(await screen.wait { screen in new.contains { frame($0, in: screen) != nil } }, "the late page is not in")
         // The bars cover some of the window, so the thread's middle row can be a neighbour of the window's.
         let middle = shown[(shown.count / 2 - 2)...(shown.count / 2 + 2)]
-        let moves = middle.map { row in frame(row.id, in: screen).map { abs($0.maxY - row.frame.maxY) } ?? .infinity }
-        #expect(moves.contains { $0 <= 2 }, "the rows in the middle moved by \(moves)")
+        func moves() -> [CGFloat] { middle.map { row in frame(row.id, in: screen).map { abs($0.maxY - row.frame.maxY) } ?? .infinity } }
+        // Another page follows, and a page takes a frame or two to find its place.
+        #expect(await screen.waitUntilItStays { _ in moves().contains { $0 <= 2 } }, "the rows in the middle moved by \(moves())")
     }
 
     /// Message 161 was imported late with an old date. It comes with the page of newer ids and stays the first message,

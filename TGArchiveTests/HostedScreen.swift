@@ -32,6 +32,29 @@ final class HostedScreen {
         return isReady(self)
     }
 
+    /// Until `isReady` has held at every look for `time`: something that still moves does not count.
+    func waitUntilItStays(for time: Duration = .seconds(1), _ isReady: (HostedScreen) -> Bool) async -> Bool {
+        var since: ContinuousClock.Instant?
+        return await wait {
+            guard isReady($0) else { since = nil; return false }
+            if since == nil { since = .now }
+            return since.map { ContinuousClock.now - $0 >= time } ?? false
+        }
+    }
+
+    /// Scrolls to an offset in several moves, as a finger does, until the app shows that it heard of them. SwiftUI can answer
+    /// a single jump with a report of the place before it, or take the thread back to its end.
+    func scroll(_ view: UIScrollView, until isHeard: (HostedScreen) -> Bool, to offset: () -> CGFloat?) async -> Bool {
+        var moves = 0
+        return await wait {
+            guard let offset = offset() else { return false }
+            if moves > 2, abs(view.contentOffset.y - offset) < 2, isHeard($0) { return true }
+            moves += 1
+            view.setContentOffset(CGPoint(x: 0, y: offset + (moves.isMultiple(of: 2) ? 0 : 1)), animated: false)
+            return false
+        }
+    }
+
     /// The views of one kind, from back to front.
     func views<View: UIView>(_ kind: View.Type) -> [View] {
         func all(in view: UIView) -> [View] { (view as? View).map { [$0] } ?? view.subviews.flatMap(all) }
