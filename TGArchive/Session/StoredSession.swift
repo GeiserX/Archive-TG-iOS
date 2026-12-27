@@ -91,7 +91,8 @@ struct SavedArchive: Identifiable, Hashable, Sendable {
     func endReason(at now: Date) -> EndReason { login?.isExpired(at: now) == true ? .expired : .ended }
 }
 
-/// What stands outside the Keychain: the made-up ids of the logins, their order and what is still due. Every change is one
+/// What stands outside the Keychain: the made-up ids of the logins, their order and what is still due. It is the truth: a
+/// record that it does not name is a login that is over or an attempt that was given up, and the next launch deletes it. Every change is one
 /// write, so an app that is closed at any moment finds the state before it or after it.
 struct ArchiveList: Codable, Equatable, Sendable {
     static let key = "archives"
@@ -100,14 +101,14 @@ struct ArchiveList: Codable, Equatable, Sendable {
     var ids: [String] = []
     /// The one a launch opens, or none.
     var open: String?
-    /// Records whose login the reader ended. None is opened or shown again, and each launch tries to delete them.
-    var over: [String] = []
     /// Logins whose session is over while the record may still hold its cookie.
     var dead: [String] = []
     /// The cache and the files on this device can be of another archive than the one that is open.
     var isCleanupDue = false
     /// Sign Out of All has still to clear the last address and username.
     var isForgetDue = false
+    /// The list could not be read and was not yet made again from the records. Until then none of them is deleted.
+    var isRebuildDue = false
     /// The single login of an older version, not taken over yet because the Keychain could not be read.
     var importDue: OldLogin?
 
@@ -130,11 +131,22 @@ struct ArchiveList: Codable, Equatable, Sendable {
         return .list(list)
     }
 
-    /// True once the settings give back what was written.
-    func write(to defaults: UserDefaults) -> Bool {
-        guard let data = try? JSONEncoder().encode(self) else { return false }
+    enum Written {
+        case yes
+        /// The settings still hold what they held before.
+        case no
+        /// Which one the next launch finds is open, so nothing that either one names may be deleted.
+        case unsure
+    }
+
+    /// `hadList` says whether something was there before, whatever the settings answer now.
+    @discardableResult
+    func write(to defaults: UserDefaults, hadList: Bool = false) -> Written {
+        guard let data = try? JSONEncoder().encode(self) else { return .no }
+        let before = defaults.data(forKey: Self.key)
         defaults.set(data, forKey: Self.key)
-        return Self.read(from: defaults) == .list(self)
+        if Self.read(from: defaults) == .list(self) { return .yes }
+        return defaults.data(forKey: Self.key) == before && (before != nil || !hadList) ? .no : .unsure
     }
 
     /// Puts `id` where `old` stand, at the place of the first, or at the end, and lets those go.
@@ -148,7 +160,6 @@ struct ArchiveList: Codable, Equatable, Sendable {
     mutating func remove(_ old: [String]) {
         ids.removeAll(where: old.contains)
         dead.removeAll(where: old.contains)
-        over += old.filter { !over.contains($0) }
         if let open, old.contains(open) { self.open = nil }
     }
 }

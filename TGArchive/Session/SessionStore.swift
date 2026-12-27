@@ -121,7 +121,7 @@ final class SessionStore {
     enum Problem: Equatable {
         /// The Keychain does not let the app read that login now.
         case unreadable
-        /// Sign Out of All could not be written, so nobody was signed out.
+        /// The sign-out could not be written, so nobody was signed out.
         case notSignedOut
     }
 
@@ -161,15 +161,19 @@ final class SessionStore {
         if case .signIn = phase { signInRow.flatMap(archive) } else { nil }
     }
 
-    /// The last server address, to prefill the connect screen.
-    var lastServer: String? { defaults.string(forKey: Keys.lastServer) }
+    /// The last server address, to prefill the connect screen. Not before the list has said whether it is to be forgotten.
+    var lastServer: String? { phase == .restoring ? nil : defaults.string(forKey: Keys.lastServer) }
     /// The last account name on that server, to prefill the sign-in screen.
-    var lastUsername: String? { defaults.string(forKey: Keys.lastUsername) }
+    var lastUsername: String? { phase == .restoring ? nil : defaults.string(forKey: Keys.lastUsername) }
 
     /// The downloaded files of the session.
     @ObservationIgnored let files: FileStore
 
     private var list = ArchiveList()
+    /// The settings have held a list, whatever they answer now.
+    @ObservationIgnored private var wasWritten = false
+    /// Nobody could check the last write.
+    @ObservationIgnored private var isUnsure = false
     /// What the records say, without the cookies. A login whose record cannot be read has none.
     private var rows: [String: SavedArchive] = [:]
     /// The saved archive that the sign-in screen of `phase` is about.
@@ -203,8 +207,6 @@ final class SessionStore {
         static let installMarker = "installMarker"
         /// Of the versions that kept one login: the `id` of the one that a launch may bring back, empty once it is over.
         static let currentLogin = "currentLogin"
-        /// A second copy of `ArchiveList.over`, for a list that cannot be read any more.
-        static let over = "archivesOver"
     }
 
     private enum Credential {
@@ -246,10 +248,14 @@ final class SessionStore {
     /// the user's server sessions, and asks no server but that one's.
     func restore() async {
         let found = ArchiveList.read(from: defaults)
+        wasWritten = found != .missing
         switch found {
         case let .list(saved): list = saved
-        // The records are still there. Those of a login that was signed out must not come back with them.
-        case .unreadable: list.over = defaults.stringArray(forKey: Keys.over) ?? []
+        // Nobody knows any more what was over, nor whether Sign Out of All was still to clear the address and the name.
+        case .unreadable:
+            (list.isRebuildDue, list.isForgetDue) = (true, true)
+            // The update did not get as far as a list that can be read, so the old login is still its own.
+            if let current = defaults.string(forKey: Keys.currentLogin) { list.importDue = .init(current: current) }
         case .missing: break
         }
         forgetIfDue()
@@ -262,10 +268,8 @@ final class SessionStore {
             list.importDue = ArchiveList.OldLogin(current: defaults.string(forKey: Keys.currentLogin))
         }
         importOldLogin()
+        if list.isRebuildDue { rebuild() } else { deleteUnlisted() }
         readRecords()
-        // Nobody knows any more which one was open.
-        if found == .unreadable { update(evenUnsaved: true) { $0.open = nil } }
-        retryDeletions()
         await resume()
     }
 
@@ -295,7 +299,7 @@ final class SessionStore {
     /// where it is and the list gets it in one write, so an app that is closed on the way finds the old state or the new
     /// one. While the Keychain cannot be read the import stays due.
     private func importOldLogin() {
-        guard let due = list.importDue else { return }
+        guard let due = list.importDue else { return defaults.set("", forKey: Keys.currentLogin) }
         var next = list
         next.importDue = nil
         let record: StoredSession?
@@ -310,16 +314,33 @@ final class SessionStore {
         if let record, record.id == due.current {
             // One that was added while the old one could not be read is newer.
             let isThere = list.ids.contains { id in (try? vault.load(id)).flatMap { $0 }?.isSameLogin(as: record) == true }
-            if isThere {
-                next.over.append(oldRecordName)
-            } else {
+            if !isThere {
                 if next.ids.isEmpty { next.open = oldRecordName }
                 next.ids.insert(oldRecordName, at: 0)
             }
-        } else if record != nil {
-            next.over.append(oldRecordName)
         }
-        if update({ $0 = next }) { defaults.removeObject(forKey: Keys.currentLogin) }
+        // Over for good from here on, also for a launch that finds no list.
+        if update(evenUnsaved: true, { $0 = next }) == .yes { defaults.set("", forKey: Keys.currentLogin) }
+    }
+
+    /// The records that the list does not name, whatever step they are left from.
+    private func deleteUnlisted() {
+        for id in (try? vault.names()) ?? [] where !list.ids.contains(id) {
+            if id == oldRecordName, list.importDue != nil { continue }
+            deleteRecord(id)
+        }
+    }
+
+    /// Makes a list that cannot be read any more again from the records, in one write. Any of them can be of a login that
+    /// was signed out, so each needs a new sign-in, and nothing opens. While the Keychain does not name them, this stays due.
+    private func rebuild() {
+        guard let names = try? vault.names() else { return }
+        update(evenUnsaved: true) {
+            let found = names.filter { [ids = $0.ids] in !ids.contains($0) }
+            $0.ids += found
+            $0.dead += found
+            $0.isRebuildDue = false
+        }
     }
 
     /// Reads each record on its own, so one that fails takes no other with it.
@@ -330,25 +351,10 @@ final class SessionStore {
                     rows[id] = SavedArchive(id: id, record: record)
                 } else {
                     // A backup that came to another device brings the list and no logins.
-                    update {
-                        $0.remove([id])
-                        $0.over.removeAll { $0 == id }
-                    }
+                    update(evenUnsaved: true) { $0.remove([id]) }
                 }
             } catch {
                 Self.log.error("keychain read failed: \(String(describing: error), privacy: .public)")
-            }
-        }
-        // A login that was written just before the app was closed, or one of a list that cannot be read any more.
-        for id in (try? vault.names()) ?? [] where !list.ids.contains(id) && !list.over.contains(id) {
-            if id == oldRecordName, list.importDue != nil { continue }
-            guard let record = (try? vault.load(id)) ?? nil else { continue }
-            let old = sameLogins(as: record)
-            let wasOpen = list.open.map(old.contains) ?? false
-            rows[id] = SavedArchive(id: id, record: record)
-            update(evenUnsaved: true) {
-                $0.put(id, inPlaceOf: old)
-                if wasOpen { ($0.open, $0.isCleanupDue) = (id, true) }
             }
         }
         for archive in archives where list.dead.contains(archive.id) || archive.login?.isExpired(at: now()) == true {
@@ -388,7 +394,7 @@ final class SessionStore {
 
     /// No request is sent for such a login. The row can have missed it while its record could not be read.
     private func isOver(_ record: StoredSession, id: String) -> Bool {
-        list.dead.contains(id) || SavedArchive(id: id, record: record).needsSignIn(at: now())
+        record.role != .anonymous && list.dead.contains(id) || SavedArchive(id: id, record: record).needsSignIn(at: now())
     }
 
     private var nothingOpen: Phase { list.ids.isEmpty ? .connect : .archives }
@@ -415,8 +421,7 @@ final class SessionStore {
         let record: StoredSession
         do {
             guard let found = try vault.load(id) else {
-                update { $0.remove([id]) }
-                retryDeletions()
+                update(evenUnsaved: true) { $0.remove([id]) }
                 problem = .unreadable
                 if session == nil { phase = nothingOpen }
                 return
@@ -433,8 +438,12 @@ final class SessionStore {
             if let archive = self.archive(id) { askForSignIn(archive) }
             return
         }
-        // One write: from here on the next launch opens this one, and clears what the other left before it does.
-        update { ($0.open, $0.isCleanupDue) = (id, true) }
+        // One write: from here on the next launch opens this one, and clears what the other left before it does. Without it
+        // nothing is closed.
+        guard update({ ($0.open, $0.isCleanupDue) = (id, true) }) == .yes else {
+            problem = .unreadable
+            return
+        }
         await leave()
         await show(record, as: id)
     }
@@ -609,7 +618,7 @@ final class SessionStore {
 
     /// What fills in the connect and sign-in screens. A name used on one server is never offered to another.
     private func remember(_ server: ServerAddress, username: String?) {
-        if lastServer.flatMap({ ServerAddress.parse($0)?.address }) != server { defaults.removeObject(forKey: Keys.lastUsername) }
+        if defaults.string(forKey: Keys.lastServer).flatMap({ ServerAddress.parse($0)?.address }) != server { defaults.removeObject(forKey: Keys.lastUsername) }
         defaults.set(server.baseURL.absoluteString, forKey: Keys.lastServer)
         if let username { defaults.set(username, forKey: Keys.lastUsername) }
     }
@@ -728,12 +737,7 @@ final class SessionStore {
         case let .password(username, _): typed = username
         case let .token(token): stored.linkFingerprint = StoredSession.fingerprint(ofToken: token)
         }
-        do {
-            try await adopt(stored, inPlaceOf: row, username: typed)
-        } catch {
-            _ = await logout(using: signedIn)
-            throw error
-        }
+        try await adopt(stored, inPlaceOf: row, username: typed) { _ = await self.logout(using: signedIn) }
     }
 
     private static func anonymous(at server: ServerAddress) -> StoredSession {
@@ -749,7 +753,11 @@ final class SessionStore {
     ///
     /// The order holds at every step for an app that is closed there: the record is written first and changes nothing yet,
     /// one write of the list then puts it in and takes the old ones out, and only after it is anything of them deleted.
-    private func adopt(_ login: StoredSession, inPlaceOf row: String?, username: String? = nil) async throws(SessionError) {
+    ///
+    /// `release` ends the new session when the login is not saved. When it is not known whether it was, both logins stay as
+    /// they are, and the next launch goes by the list that it finds.
+    private func adopt(_ login: StoredSession, inPlaceOf row: String?, username: String? = nil,
+                       release: () async -> Void = {}) async throws(SessionError) {
         let id = UUID().uuidString
         var record = login
         (record.id, record.added) = (id, now())
@@ -761,20 +769,27 @@ final class SessionStore {
         } catch {
             Self.log.error("keychain write failed: \(String(describing: error), privacy: .public)")
             deleteRecord(id)
+            await release()
+            throw .notSaved
+        }
+        let written = update {
+            $0.put(id, inPlaceOf: Array(old))
+            ($0.open, $0.isCleanupDue) = (id, true)
+        }
+        guard written == .yes else {
+            if written == .no {
+                deleteRecord(id)
+                await release()
+            }
             throw .notSaved
         }
         rows[id] = SavedArchive(id: id, record: record)
-        guard update({
-            $0.put(id, inPlaceOf: Array(old))
-            ($0.open, $0.isCleanupDue) = (id, true)
-        }) else {
-            rows[id] = nil
-            deleteRecord(id)
-            throw .notSaved
-        }
         turn += 1
         let mine = turn
-        retryDeletions()
+        for id in old {
+            rows[id] = nil
+            deleteRecord(id)
+        }
         signOutUnconfirmed.removeAll { $0.server == record.server }
         remember(record.server, username: username ?? record.accountName)
         // It is saved, so a cancel that comes now is too late: the flow is over before anything is waited for.
@@ -813,38 +828,48 @@ final class SessionStore {
     /// The server is told, and everything local goes whatever it answers. Without its word the session may last there
     /// until it expires.
     func signOut(_ id: String) async {
-        guard let archive = archive(id) else { return }
-        guard let session, session.stored.id == id else { return await signOutClosed(archive) }
+        guard let session, session.stored.id == id else {
+            if let archive = archive(id) { await signOutClosed(archive) }
+            return
+        }
+        let stored = session.stored, name = name(of: id)
+        guard takeOut(id) else { return }
         turn += 1
         rechecking?.cancel()
-        let stored = session.stored, name = name(of: id)
         // The next screen shows while the server is still asked: an older answer says nothing about this session.
         signOutUnconfirmed = []
-        // From this write on no launch brings the login back, whether or not its record can be deleted.
-        update(evenUnsaved: true) {
-            $0.remove([id])
-            $0.isCleanupDue = true
-        }
-        rows[id] = nil
         signInRow = nil
         phase = list.ids.isEmpty && stored.role != .anonymous
             ? .signIn(stored.server, prefilledToken: nil, reason: nil) : nothingOpen
-        retryDeletions()
         await tearDown {
             await self.stopWork()
             if !(await self.logout(stored)) { self.signOutUnconfirmed.append(.init(server: stored.server, name: name)) }
-            self.retryDeletions()
             await self.wipe(client: session.client)
         }
     }
 
+    /// Takes a login out of use for good: from here on no launch brings it back. For that the list has to be written or the
+    /// record deleted. When this device does neither, or does not say, the login stays and the app says so.
+    private func takeOut(_ id: String) -> Bool {
+        let change: (inout ArchiveList) -> Void = {
+            $0.isCleanupDue = $0.isCleanupDue || $0.open == id
+            $0.remove([id])
+        }
+        let written = update(change)
+        guard written != .unsure, deleteRecord(id) || written == .yes else {
+            problem = .notSignedOut
+            return false
+        }
+        if written == .no { update(evenUnsaved: true, change) }
+        rows[id] = nil
+        return true
+    }
+
     /// Ends a saved login without opening it. Only its own server is asked, and only when there is a session to end.
     private func signOutClosed(_ archive: SavedArchive) async {
-        signOutUnconfirmed = []
         let login = leaving(archive.id), name = name(of: archive.id)
-        update(evenUnsaved: true) { $0.remove([archive.id]) }
-        rows[archive.id] = nil
-        retryDeletions()
+        guard takeOut(archive.id) else { return }
+        signOutUnconfirmed = []
         if case let .signIn(_, _, _, row) = adding, row == archive.id { cancelAdding() }
         if session == nil, phase == .archives && list.ids.isEmpty || signInRow == archive.id {
             turn += 1
@@ -866,12 +891,12 @@ final class SessionStore {
     func signOutOfAll() async {
         guard !list.ids.isEmpty else { return }
         let logins = list.ids.compactMap { id in leaving(id).map { ($0, Unconfirmed(server: $0.server, name: name(of: id))) } }
-        let open = session
+        let open = session, ids = list.ids
         guard update({
-            $0.remove($0.ids)
+            $0.remove(ids)
             // This is what a person does before the device goes to someone else.
             ($0.isCleanupDue, $0.isForgetDue) = (true, true)
-        }) else {
+        }) == .yes else {
             problem = .notSignedOut
             return
         }
@@ -881,7 +906,7 @@ final class SessionStore {
         (adding, signInRow, signOutUnconfirmed) = (nil, nil, [])
         forgetIfDue()
         phase = .connect
-        retryDeletions()
+        for id in ids { deleteRecord(id) }
         await tearDown {
             await self.stopWork()
             let silent = await withTaskGroup(of: Int?.self) { group in
@@ -891,7 +916,6 @@ final class SessionStore {
                 return silent.sorted()
             }
             self.signOutUnconfirmed = silent.map { logins[$0].1 }
-            self.retryDeletions()
             await self.wipe(client: open?.client)
         }
     }
@@ -983,29 +1007,27 @@ final class SessionStore {
         if await files.clear() { update { $0.isCleanupDue = false } }
     }
 
-    /// Writes a change of the list. False when the settings did not take it: then nothing changed, unless the change has to
-    /// hold for this run all the same.
+    /// Writes a change of the list. When the settings did not take it nothing changed here, unless the change has to hold for
+    /// this run all the same.
     @discardableResult
-    private func update(evenUnsaved: Bool = false, _ change: (inout ArchiveList) -> Void) -> Bool {
+    private func update(evenUnsaved: Bool = false, _ change: (inout ArchiveList) -> Void) -> ArchiveList.Written {
+        if isUnsure {
+            // What the settings hold can be newer than what is here, so nothing is written over it unread.
+            guard case let .list(saved) = ArchiveList.read(from: defaults) else { return .unsure }
+            (list, isUnsure) = (saved, false)
+            returnToFront()
+        }
         var next = list
         change(&next)
-        if next == list, ArchiveList.read(from: defaults) == .list(list) { return true }
-        let isSaved = next.write(to: defaults)
-        if !isSaved { Self.log.error("the list of archives was not saved") }
-        if isSaved || evenUnsaved {
-            list = next
-            if defaults.stringArray(forKey: Keys.over) ?? [] != next.over { defaults.set(next.over, forKey: Keys.over) }
-        }
-        return isSaved
+        if next == list, ArchiveList.read(from: defaults) == .list(list) { return .yes }
+        let written = next.write(to: defaults, hadList: wasWritten)
+        if written == .no { Self.log.error("the list of archives was not saved") } else { wasWritten = true }
+        isUnsure = written == .unsure
+        if written == .yes || evenUnsaved { list = next }
+        return written
     }
 
-    /// Deletes the records of logins that are over. One that stays is not opened, holds up nobody and is tried again at the
-    /// next launch.
-    private func retryDeletions() {
-        let gone = list.over.filter { deleteRecord($0) }
-        if !gone.isEmpty { update { $0.over.removeAll(where: gone.contains) } }
-    }
-
+    /// One that stays is deleted at the next launch, because the list does not name it.
     @discardableResult
     private func deleteRecord(_ id: String) -> Bool {
         do {

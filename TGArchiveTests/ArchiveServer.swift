@@ -90,15 +90,17 @@ final class WatchedDefaults: UserDefaults, @unchecked Sendable {
     private(set) var values: [String: Any] = [:]
     var onChange: (() -> Void)?
     var refuses: Set<String> = []
+    /// Not given back, though a write of it lands.
+    var hides: Set<String> = []
 
     init(_ values: [String: Any] = ["installMarker": true]) {
         self.values = values
         super.init(suiteName: nil)!
     }
 
-    override func object(forKey key: String) -> Any? { values[key] }
+    override func object(forKey key: String) -> Any? { hides.contains(key) ? nil : values[key] }
     override func string(forKey key: String) -> String? { values[key] as? String }
-    override func data(forKey key: String) -> Data? { values[key] as? Data }
+    override func data(forKey key: String) -> Data? { object(forKey: key) as? Data }
     override func bool(forKey key: String) -> Bool { values[key] as? Bool ?? false }
     override func stringArray(forKey key: String) -> [String]? { values[key] as? [String] }
     override func set(_ value: Bool, forKey key: String) { set(value as Any, forKey: key) }
@@ -141,7 +143,7 @@ final class Phone {
         }
         list.open = open.map { "id-\($0)" }
         self.init(MemoryVault(records: records))
-        _ = list.write(to: defaults)
+        list.write(to: defaults)
     }
 
     func store() -> SessionStore {

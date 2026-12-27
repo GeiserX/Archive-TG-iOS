@@ -79,7 +79,7 @@ struct ArchivesTests {
         let store = await phone.launch()
         #expect(store.openName == "ana" && store.archives.count == 1 && store.openArchive == store.archives[0].id)
         #expect(home.mock.requests.map(\.path) == ["/api/auth/check"])
-        #expect(phone.defaults.object(forKey: "currentLogin") == nil)
+        #expect(phone.defaults.string(forKey: "currentLogin") == "")
 
         // It is a login like the others from now on.
         try await store.add(work, username: "ben")
@@ -279,7 +279,7 @@ struct ArchivesTests {
         let phone = Phone([home.saved("ana"), work.saved("ben"), work.saved("cleo")], open: 1)
         var list = try #require(phone.list)
         list.isCleanupDue = true
-        _ = list.write(to: phone.defaults)
+        list.write(to: phone.defaults)
         try phone.leaveAFile()
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: phone.files.root.appending(path: "chat/1").path())
         phone.vault.refuse([.load])
@@ -797,7 +797,6 @@ struct ArchivesTests {
         phone.vault.refuse([], for: "id-0")
         #expect(await phone.launch().names == ["ben"])
         #expect(phone.vault.records.keys.sorted() == ["id-1"] && home.mock.requests.count == asked)
-        #expect(phone.list?.over == [])
     }
 
     // MARK: - R11, a new install

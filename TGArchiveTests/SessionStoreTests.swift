@@ -341,8 +341,9 @@ struct SessionStoreTests {
         #expect(server.requests.first?.cookie == "viewer_auth=old-session")
         #expect(defaults.bool(forKey: "installMarker"))
 
-        // The marker is written once: the next launch keeps what is stored.
-        try vault.save(stored(server))
+        // The marker is written once: the next launch keeps what this install has saved.
+        try vault.save(stored(server), as: "id")
+        ArchiveList(ids: ["id"]).write(to: defaults)
         await SessionStore(vault: vault, defaults: defaults, configuration: MockServer.configuration(), cache: cache,
                            files: FakeArchive.files())
             .restore()

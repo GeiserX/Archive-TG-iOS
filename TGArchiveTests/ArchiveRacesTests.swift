@@ -96,41 +96,249 @@ struct ArchiveRacesTests {
 
     // MARK: - Storage that fails
 
-    @Test("R10: a damaged list brings back no login that was signed out, and opens nothing by itself")
+    @Test("R10: with a damaged list every archive asks for a new sign-in, so none that was signed out can open again")
     func damagedList() async throws {
         let phone = Phone([home.saved("ana"), work.saved("ben"), work.saved("cleo")])
-        let store = await phone.launch()
         phone.vault.refuse([.delete], for: "id-0")
-        await store.signOut()
+        await phone.launch().signOut()
         #expect(phone.vault.records["id-0"]?.cookie == "ana-saved")
+        let asked = home.mock.requests.count
+        phone.defaults.set(Data("damaged".utf8), forKey: ArchiveList.key)
         for _ in 0..<2 {
-            phone.defaults.set(Data("damaged".utf8), forKey: ArchiveList.key)
-            let next = await phone.launch()
-            #expect(next.phase == .archives && Set(next.names) == ["ben", "cleo"])
+            let store = await phone.launch()
+            #expect(store.phase == .archives && Set(store.names) == ["ana", "ben", "cleo"])
+            for archive in store.archives {
+                #expect(archive.needsSignIn(at: phone.now))
+                await store.open(archive.id)
+                #expect(store.open == nil && store.signInArchive == archive)
+            }
+            #expect(phone.vault.records.values.allSatisfy { $0.cookie == nil })
         }
-        phone.vault.refuse([], for: "id-0")
-        #expect(Set(await phone.launch().names) == ["ben", "cleo"])
-        #expect(phone.vault.records.count == 2 && work.mock.requests.isEmpty)
+        #expect(home.mock.requests.count == asked && work.mock.requests.isEmpty)
     }
 
-    @Test("R10: a damaged list that cannot be written again at once loses no archive and no deletion")
-    func damagedListAndFailedWrite() async throws {
-        let phone = Phone([home.saved("ana"), work.saved("ben"), work.saved("cleo")])
-        let store = await phone.launch()
-        phone.vault.refuse([.delete], for: "id-0")
-        await store.signOut()
+    @Test("R10: a damaged list is made again in one write, so an app closed at any moment of it loses no archive")
+    func damagedListClosed() async throws {
+        let open = ArchiveServer(isOpen: true)
+        let phone = Phone([home.saved("ana"), work.saved("ben"), open.saved("", role: .anonymous)])
         phone.defaults.set(Data("damaged".utf8), forKey: ArchiveList.key)
-        phone.defaults.refuses = [ArchiveList.key]
-        let next = await phone.launch()
-        #expect(next.phase == .archives && Set(next.names) == ["ben", "cleo"])
+        phone.vault.refuse([.load], for: "id-1")
+        let closed = try await phone.closedAtEachWrite { #expect(await phone.launch().archives.count == 3) }
+        #expect(closed.count > 2)
+        for phone in closed + [phone] {
+            phone.vault.refuse([], for: "id-1")
+            let store = await phone.launch()
+            #expect(store.phase == .archives && Set(store.archives.map(\.id)) == ["id-0", "id-1", "id-2"])
+            #expect(store.archives.filter { $0.needsSignIn(at: phone.now) }.map(\.id).sorted() == ["id-0", "id-1"])
+            await store.open("id-2")
+            #expect(store.openArchive == "id-2", "a server without a login needs none")
+        }
+    }
+
+    @Test("R10: a damaged list whose logins cannot even be counted waits for them, also when one is added meanwhile",
+          arguments: [true, false])
+    func damagedListLater(isWritten: Bool) async throws {
+        let phone = two()
+        phone.defaults.set(Data("damaged".utf8), forKey: ArchiveList.key)
+        phone.vault.refuse([.names])
+        if !isWritten { phone.defaults.refuses = [ArchiveList.key] }
+        let store = await phone.launch()
+        #expect(store.phase == .connect)
         phone.defaults.refuses = []
-        try await next.add(home, username: "dora")
-        let last = await phone.launch()
-        #expect(Set(last.names) == ["ben", "cleo", "dora"] && last.openName == "dora")
-        #expect(phone.list?.over == ["id-0"])
-        phone.vault.refuse([], for: "id-0")
+        try await store.connect(work.url)
+        try await store.signIn(username: "cleo", password: "right")
+        phone.vault.refuse([])
+        for _ in 0..<2 {
+            let next = await phone.launch()
+            #expect(Set(next.names) == ["ana", "ben", "cleo"] && next.openName == "cleo")
+        }
+    }
+
+    @Test("R8: a sign-out counts once the list is written or the record is gone; with neither the login stays and the app says so",
+          arguments: ["list", "record", "both"], [true, false])
+    func signOutNotWritten(refused: String, isOpen: Bool) async throws {
+        let phone = Phone([home.saved("ana"), work.saved("ben")], open: isOpen ? 0 : 1)
+        let store = await phone.launch()
+        if refused != "record" { phone.defaults.refuses = [ArchiveList.key] }
+        if refused != "list" { phone.vault.refuse([.delete], for: "id-0") }
+        let session = store.open
+        await store.signOut("id-0")
+        if refused == "both" {
+            #expect(store.problem == .notSignedOut && store.open == session && store.names == ["ana", "ben"])
+            #expect(home.logouts.isEmpty && home.sessions == ["ana-saved"])
+        } else {
+            #expect(store.problem == nil && store.names == ["ben"] && home.sessions.isEmpty)
+        }
+        let asked = home.mock.requests.count
+        for refuses in [phone.defaults.refuses, []] where refused != "both" {
+            phone.defaults.refuses = refuses
+            let next = await phone.launch()
+            #expect(next.names == ["ben"] && next.openName == (isOpen ? nil : "ben"))
+        }
+        #expect(home.mock.requests.count == asked)
+    }
+
+    @Test("R6: a list that was written but not given back costs neither the old login nor the new one", arguments: ["ana", "cleo"])
+    func unsureAdd(name: String) async throws {
+        let phone = two()
+        let store = await phone.launch()
+        try phone.leaveAFile()
+        store.startAdding()
+        try await store.connect(home.url)
+        phone.defaults.hides = [ArchiveList.key]
+        await #expect(throws: SessionError.notSaved) { try await store.signIn(username: name, password: "right") }
+        #expect(store.openArchive == "id-0" && store.archives.count == 2 && phone.hasFiles)
+        #expect(phone.vault.records.count == 3 && Set(home.sessions) == ["ana-saved", "\(name)#1"] && home.logouts.isEmpty)
+        phone.defaults.hides = []
+        let next = await phone.launch()
+        #expect(next.open?.stored.cookie == "\(name)#1" && !phone.hasFiles)
+        #expect(next.names == (name == "ana" ? ["ana", "ben"] : ["ana", "ben", "cleo"]))
+    }
+
+    @Test("R3: a switch whose write is not given back closes nothing, and the next launch goes by the list, files and all",
+          arguments: [true, false])
+    func unsureSwitch(lands: Bool) async throws {
+        let phone = two()
+        let store = await phone.launch()
+        try phone.leaveAFile()
+        let session = try #require(store.open)
+        if lands { phone.defaults.hides = [ArchiveList.key] } else { phone.defaults.refuses = [ArchiveList.key] }
+        await store.open("id-1")
+        #expect(store.open == session && store.problem == .unreadable && phone.hasFiles && !session.client.hasEnded)
+        (phone.defaults.hides, phone.defaults.refuses) = ([], [])
+        let next = await phone.launch()
+        #expect(next.openName == (lands ? "ben" : "ana") && phone.hasFiles == !lands && phone.vault.records.count == 2)
+    }
+
+    @Test("R9: the remembered address and name wait for the list, and are gone with one that cannot be read")
+    func rememberedAfterTheList() async throws {
+        let phone = two()
         _ = await phone.launch()
-        #expect(phone.vault.records["id-0"] == nil && phone.vault.records.count == 3)
+        let store = phone.store()
+        #expect(store.lastServer == nil && store.lastUsername == nil)
+        await store.restore()
+        #expect(store.lastServer == home.url && store.lastUsername == "ana")
+        phone.defaults.set(Data("damaged".utf8), forKey: ArchiveList.key)
+        for _ in 0..<2 {
+            let next = await phone.launch()
+            #expect(next.lastServer == nil && next.lastUsername == nil)
+        }
+    }
+
+    @Test("R6: an add that failed never comes back, also when its record cannot be deleted at first")
+    func failedAddStaysAway() async throws {
+        let phone = two()
+        let store = await phone.launch()
+        let new = ArchiveServer()
+        store.startAdding()
+        try await store.connect(new.url)
+        phone.defaults.refuses = [ArchiveList.key]
+        phone.vault.refuse([.delete])
+        await #expect(throws: SessionError.notSaved) { try await store.signIn(username: "cleo", password: "right") }
+        #expect(phone.vault.records.count == 3 && new.sessions.isEmpty)
+        phone.defaults.refuses = []
+        for _ in 0..<2 { #expect(await phone.launch().names == ["ana", "ben"]) }
+        phone.vault.refuse([])
+        _ = await phone.launch()
+        #expect(phone.vault.records.keys.sorted() == ["id-0", "id-1"])
+    }
+
+    @Test("R7: a replacement that was cut off never becomes a second row, also when its record cannot be read at first")
+    func cutOffReplacement() async throws {
+        let phone = two()
+        let store = await phone.launch()
+        for phone in try await phone.closedAtEachWrite(during: { try await store.add(home, username: "ana") }) {
+            for id in phone.vault.records.keys where phone.list?.ids.contains(id) == false { phone.vault.refuse([.load], for: id) }
+            #expect(await phone.launch().archives.count == 2)
+            for id in phone.vault.records.keys { phone.vault.refuse([], for: id) }
+            #expect(await phone.launch().names == ["ana", "ben"])
+            #expect(phone.vault.records.count == 2)
+        }
+    }
+
+    @Test("R2: an update that was cut off, and then met a Keychain that gave nothing, still ends with the archive open")
+    func cutOffUpdate() async throws {
+        let phone = Phone(MemoryVault(home.saved("ana", id: "one")))
+        phone.defaults.set("one", forKey: "currentLogin")
+        for phone in try await phone.closedAtEachWrite(during: { _ = await phone.launch() }) {
+            phone.vault.refuse([.load, .names])
+            #expect(await phone.launch().open == nil)
+            phone.vault.refuse([])
+            #expect(await phone.launch().openName == "ana" && phone.vault.records.count == 1)
+        }
+    }
+
+    /// A phone right after the update from the version with one login.
+    private func updated(id: String?) -> Phone {
+        let phone = Phone(MemoryVault(home.saved("ana", id: id)))
+        if let id { phone.defaults.set(id, forKey: "currentLogin") }
+        return phone
+    }
+
+    @Test("R2: a first list that was cut off while it was written does not end the login of the update", arguments: ["", "{\"ids\":[\"cur"])
+    func halfAList(text: String) async throws {
+        let phone = updated(id: "one")
+        phone.defaults.set(Data(text.utf8), forKey: ArchiveList.key)
+        for _ in 0..<2 { #expect(await phone.launch().openName == "ana") }
+        #expect(phone.vault.records[oldRecordName]?.cookie == "ana-saved")
+    }
+
+    @Test("R2: an update whose list is not written, and then an add that is cut off, leave the login usable", arguments: ["one", nil] as [String?])
+    func updateNotWritten(id: String?) async throws {
+        let phone = updated(id: id)
+        phone.defaults.refuses = [ArchiveList.key]
+        let store = await phone.launch()
+        #expect(store.openName == "ana")
+        let closed = try await phone.closedAtEachWrite { await #expect(throws: SessionError.notSaved) { try await store.add(work, username: "ben") } }
+        #expect(closed.contains { $0.vault.records.count == 2 })
+        for phone in closed {
+            #expect(await phone.launch().openName == "ana")
+            #expect(await phone.launch().names == ["ana"] && phone.vault.records.count == 1)
+        }
+    }
+
+    @Test("R2: a login that was signed out after the update does not open when the list is gone", arguments: ["one", nil] as [String?])
+    func signedOutAndNoList(id: String?) async throws {
+        let phone = updated(id: id)
+        let store = await phone.launch()
+        phone.vault.refuse([.delete])
+        await store.signOut()
+        #expect(store.problem == nil && phone.vault.records.count == 1)
+        phone.defaults.removeObject(forKey: ArchiveList.key)
+        phone.vault.refuse([])
+        let next = await phone.launch()
+        #expect(next.phase == .connect && next.archives.isEmpty && phone.vault.records.isEmpty)
+    }
+
+    @Test("R8: a sign-out whose write nobody can check ends nothing, and nothing older is written over it", arguments: [true, false])
+    func unsureSignOut(isOpen: Bool) async throws {
+        let phone = Phone([home.saved("ana"), work.saved("ben")], open: isOpen ? 0 : 1)
+        let store = await phone.launch()
+        let session = store.open
+        phone.defaults.hides = [ArchiveList.key]
+        await store.signOut("id-0")
+        #expect(store.problem == .notSignedOut && store.open == session && store.names == ["ana", "ben"])
+        #expect(phone.vault.records["id-0"]?.cookie == "ana-saved" && home.logouts.isEmpty)
+        // Later writes, while it cannot be read and once it can.
+        await store.open(isOpen ? "id-1" : "id-0")
+        phone.defaults.hides = []
+        #expect(phone.list?.ids == ["id-1"])
+        try await store.add(work, username: "cleo")
+        #expect(phone.list?.ids.first == "id-1" && phone.list?.ids.count == 2)
+        #expect(await phone.launch().names == ["ben", "cleo"])
+    }
+
+    @Test("R1: what a later version adds to the list or to a record does not make them unreadable")
+    func laterFields() async throws {
+        func adding(to value: some Encodable) throws -> Data {
+            var fields = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) as? [String: Any])
+            fields["later"] = ["any": 1]
+            return try JSONSerialization.data(withJSONObject: fields)
+        }
+        let phone = two(), list = try #require(phone.list), record = home.saved("ana", id: "id-0")
+        phone.defaults.set(try adding(to: list), forKey: ArchiveList.key)
+        #expect(ArchiveList.read(from: phone.defaults) == .list(list))
+        #expect(try JSONDecoder().decode(StoredSession.self, from: adding(to: record)) == record)
     }
 
     @Test("R5: a login that ended does not open again while its cookie cannot be deleted")
@@ -230,6 +438,22 @@ struct ArchiveRacesTests {
         await store.signOutOfAll()
         let notice = try #require(store.signOutNotice)
         #expect(["id-0", "id-2"].allSatisfy { notice.contains(rows[$0]!.lines.joined(separator: " · ")) } && !notice.contains("ben"))
+    }
+
+    @Test("R13: a demo that is overtaken by an archive opens nothing over it and says nothing")
+    func overtakenDemo() async throws {
+        let phone = Phone([home.saved("ana"), work.saved("ben")], open: nil)
+        let store = await phone.launch()
+        let gate = MockServer.Gate()
+        store.addWipeStep { while !gate.isOpen { try? await Task.sleep(for: .milliseconds(5)) } }
+        let demo = Task { try await store.startDemo() }
+        await Task.yield()
+        let change = Task { await store.open("id-1") }
+        try await waitFor { store.phase == .restoring }
+        gate.open()
+        await #expect(throws: SessionError.api(.transport(.cancelled))) { try await demo.value }
+        await change.value
+        #expect(store.openName == "ben" && store.problem == nil && store.connectionProblem == nil && phone.list?.open == "id-1")
     }
 
     @Test("R13: a demo archive that cannot be read gives an error to every screen, and no crash")
