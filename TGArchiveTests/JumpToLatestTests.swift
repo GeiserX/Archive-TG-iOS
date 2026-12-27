@@ -21,8 +21,8 @@ struct JumpToLatestTests {
     private func open(_ count: Int) async throws -> (HostedScreen, UIScrollView, MockServer) {
         let server = MockServer { request in
             guard request.path == "/api/chats/r/messages" else { return .init(status: 404) }
-            guard request.query["before_id"] == nil else { return .json("[]") }
-            return .json("[" + (1...count).reversed().map {
+            let before = request.query["before_id"].flatMap { Int($0) } ?? count + 1
+            return .json("[" + (1...count).filter { $0 < before }.suffix(50).reversed().map {
                 #"{"id": \#($0), "date": "2026-02-01T10:\#(String(format: "%02d", $0)):00Z", "sender_id": 1, "is_outgoing": \#($0.isMultiple(of: 2)), "text": "Message \#($0)."}"#
             }.joined(separator: ",") + "]")
         }
@@ -55,6 +55,50 @@ struct JumpToLatestTests {
         #expect(await screen.wait { $0.element(Self.label) == nil }, "it did not go to the end")
         #expect(await screen.wait { $0.element { $0.hasPrefix("Message 49.") } != nil })
         #expect(server.requests(to: "/api/chats/r/messages").count == asked)
+    }
+
+    @Test("It goes away at the end after a single move, after a page, a turn and a jump, and comes back above it")
+    func goesAway() async throws {
+        let (screen, first, _) = try await open(59)
+        var scroll = first
+        func goUp(screens: CGFloat = 1.3) async {
+            #expect(await screen.scroll(scroll, until: { $0.element(Self.label) != nil }) { Self.end(of: scroll) - scroll.bounds.height * screens },
+                    "it does not show: \(Self.place(scroll, in: screen))")
+        }
+        // From just above the place where it shows, in one move. None follows, so the last report has to be right.
+        func goToTheEnd(_ when: String) async {
+            await goUp()
+            scroll.setContentOffset(CGPoint(x: 0, y: Self.end(of: scroll)), animated: false)
+            #expect(await screen.waitUntilItStays(for: .milliseconds(300)) { $0.element(Self.label) == nil },
+                    "it stays at the end \(when): \(Self.place(scroll, in: screen))")
+        }
+        func turn() async throws {
+            let old = scroll
+            screen.window.frame.size = CGSize(width: screen.window.frame.height, height: screen.window.frame.width)
+            screen.window.layoutIfNeeded()
+            #expect(await screen.wait { $0.views(UIScrollView.self).first.map { $0 !== old } ?? false }, "no new scroll view")
+            scroll = try #require(screen.views(UIScrollView.self).first)
+        }
+
+        await goToTheEnd("after a scroll")
+        let height = scroll.contentSize.height
+
+        // The first nine messages come with the page above, once the thread rests. The app then puts the thread back for a
+        // moment, which only a finger stops.
+        #expect(await screen.scroll(scroll, until: { _ in true }) { -scroll.adjustedContentInset.top })
+        #expect(await screen.waitUntilItStays { _ in scroll.contentSize.height > height + 300 }, "the page above did not come")
+        #expect(screen.element(Self.label) != nil, "it is not there at the top")
+        await goToTheEnd("after a page")
+
+        try await turn()
+        #expect(await screen.waitUntilItStays(for: .seconds(1.5)) { $0.element(Self.label) == nil }, "a turn at the end brings it")
+        // Far enough up for the upright screen too, which is more than twice as high.
+        await goUp(screens: 4)
+        try await turn()
+        #expect(await screen.waitUntilItStays(for: .seconds(1.5)) { $0.element(Self.label) != nil }, "a turn above the end takes it away")
+
+        #expect(try #require(screen.element(Self.label)).accessibilityActivate())
+        #expect(await screen.waitUntilItStays { $0.element(Self.label) == nil }, "it stays after a jump")
     }
 
     @Test("It is round, and stands beside the words and the time of every message, ours too")

@@ -77,14 +77,10 @@ struct ChatView: View {
                 } action: { old, new in
                     pin.look = new
                     if new.offset != old.offset { pin.moved() }
-                }
-                .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y <= 1 - $0.contentInsets.top } action: { _, isAtTop in
-                    self.isAtTop = isAtTop
-                }
-                .onScrollGeometryChange(for: Bool.self) {
-                    $0.contentSize.height - $0.visibleRect.maxY > $0.containerSize.height
-                } action: { _, isFar in
-                    isFarFromEnd = isFar
+                    // Both from this report, which comes with every move. A report of one value alone can end with an old one,
+                    // and SwiftUI sends no other until the value changes again.
+                    if isAtTop != new.isAtTop { isAtTop = new.isAtTop }
+                    if isFarFromEnd != new.isFarFromEnd { isFarFromEnd = new.isFarFromEnd }
                 }
                 // The size of the gap, so that the first page reports it even when it stays a gap.
                 .onScrollGeometryChange(for: CGFloat.self) { max(0, $0.bounds.height - $0.contentSize.height) } action: { _, gap in
@@ -716,6 +712,8 @@ final class OlderPagePin {
         var isAtEnd = false
         /// The last message rests at the bottom, with or without the thread's padding of 8 points under it.
         var isAtNewest = false
+        /// The newest message is more than a screen below.
+        var isFarFromEnd = false
     }
 
     var look = Look()
@@ -798,7 +796,8 @@ private extension OlderPagePin.Look {
         let end = max(top, top + geometry.contentSize.height - geometry.containerSize.height)
         self.init(placement: placement, offset: geometry.contentOffset.y,
                   isAtTop: geometry.contentOffset.y < top + 1, isAtEnd: geometry.contentOffset.y > end - 1,
-                  isAtNewest: geometry.contentOffset.y > end - 9)
+                  isAtNewest: geometry.contentOffset.y > end - 9,
+                  isFarFromEnd: geometry.contentSize.height - geometry.visibleRect.maxY > geometry.containerSize.height)
     }
 }
 
