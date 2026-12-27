@@ -3,12 +3,12 @@ import Testing
 import UIKit
 
 /// Looks until `isReady` holds, for up to `limit`. The time from one look to the next counts for a quarter of a second at
-/// most: while a stalled machine gives the main thread no time, the app cannot get ready either.
+/// most: while a stalled machine gives the main thread no time, the app cannot get ready either. A cancelled wait ends at once.
 @MainActor
 func poll(for limit: Duration, every pause: Duration = .milliseconds(10), until isReady: () -> Bool) async -> Bool {
     var spent = Duration.zero
     var last = ContinuousClock.now
-    while spent < limit {
+    while spent < limit, !Task.isCancelled {
         if isReady() { return true }
         try? await Task.sleep(for: pause)
         let now = ContinuousClock.now
