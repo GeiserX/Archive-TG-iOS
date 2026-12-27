@@ -106,6 +106,8 @@ struct ArchiveList: Codable, Equatable, Sendable {
     var dead: [String] = []
     /// The cache and the files on this device can be of another archive than the one that is open.
     var isCleanupDue = false
+    /// Sign Out of All has still to clear the last address and username.
+    var isForgetDue = false
     /// The single login of an older version, not taken over yet because the Keychain could not be read.
     var importDue: OldLogin?
 

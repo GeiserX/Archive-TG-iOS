@@ -6,12 +6,14 @@ struct RootView: View {
     @State private var store = SessionStore()
     /// The user tapped "Other server" on the sign-in screen.
     @State private var changingServer = false
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         content
             .environment(store)
             .task { await store.restore() }
             .onChange(of: store.phase) { changingServer = false }
+            .onChange(of: scenePhase) { if scenePhase == .active { store.returnToFront() } }
             .fullScreenCover(isPresented: Binding { store.adding != nil } set: { if !$0 { store.cancelAdding() } }) {
                 AddArchiveView()
                     .environment(store)

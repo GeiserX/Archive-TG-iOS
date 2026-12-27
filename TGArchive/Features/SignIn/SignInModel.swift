@@ -24,13 +24,17 @@ final class SignInModel {
     /// Counts the edits, so an answer can tell that it is about something typed before.
     @ObservationIgnored private var edits = 0
     @ObservationIgnored private let lockout: Duration
+    /// What this form is about, whatever the store shows by the time that the login is sent.
+    @ObservationIgnored private let form: SessionStore.SignInForm?
     @ObservationIgnored private var unlock: Task<Void, Never>?
 
-    init(prefilledToken: String?, username: String?, startsWithLink: Bool = false, lockout: Duration = .seconds(60)) {
+    init(prefilledToken: String?, username: String?, startsWithLink: Bool = false, form: SessionStore.SignInForm? = nil,
+         lockout: Duration = .seconds(60)) {
         method = prefilledToken == nil && !startsWithLink ? .account : .shareLink
         token = prefilledToken ?? ""
         self.username = username ?? ""
         self.lockout = lockout
+        self.form = form
     }
 
     /// The token to send: the `#token=` part of a pasted link, otherwise the text as typed, without line breaks. Its
@@ -83,15 +87,15 @@ final class SignInModel {
         do {
             switch method {
             case .account:
-                try await store.signIn(username: trimmedUsername, password: password)
+                try await store.signIn(username: trimmedUsername, password: password, from: form)
             case .shareLink:
                 guard let tokenValue else { return }
                 // Its token means nothing to another server, and one for https must not go over plain http.
-                if let link, let server = store.signInServer, !server.isServer(of: link) {
+                if let link, let server = form?.server ?? store.signInServer, !server.isServer(of: link) {
                     error = .otherServer
                     return
                 }
-                try await store.signIn(token: tokenValue)
+                try await store.signIn(token: tokenValue, from: form)
             }
             password = ""
         } catch {

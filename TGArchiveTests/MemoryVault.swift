@@ -76,5 +76,5 @@ final class MemoryVault: SessionVault {
 
 extension SessionStore {
     /// The only server that did not confirm the last sign-out.
-    var signOutUnconfirmedAt: ServerAddress? { signOutUnconfirmed.count == 1 ? signOutUnconfirmed[0] : nil }
+    var signOutUnconfirmedAt: ServerAddress? { signOutUnconfirmed.count == 1 ? signOutUnconfirmed[0].server : nil }
 }

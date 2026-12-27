@@ -50,7 +50,8 @@ struct SignInView: View {
         self.onCancel = onCancel
         self.onChangeServer = onChangeServer
         _model = State(initialValue: SignInModel(prefilledToken: prefilledToken, username: row?.login?.accountName ?? username,
-                                                 startsWithLink: row?.login?.role == .token))
+                                                 startsWithLink: row?.login?.role == .token,
+                                                 form: .init(server: server, row: row?.id)))
     }
 
     var body: some View {
@@ -311,7 +312,7 @@ struct SignInView: View {
         case .expired: return String(localized: "signin.notice.expired")
         case .ended: return String(localized: "api.error.unauthorized")
         case nil:
-            return store.signOutUnconfirmed.contains(server) ? String(localized: "signin.notice.localSignOut") : nil
+            return store.signOutUnconfirmed.contains(where: { $0.server == server }) ? String(localized: "signin.notice.localSignOut") : nil
         }
     }
 

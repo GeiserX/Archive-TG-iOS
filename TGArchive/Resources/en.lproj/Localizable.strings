@@ -74,7 +74,7 @@
 "signin.token.prompt" = "Share link or token";
 "signin.token.footer" = "Paste the whole link or only its token.";
 "signin.submit" = "Sign In";
-"signin.footer.session" = "Archive TG keeps this login on this device until you sign out. Then it asks your server to end the session.";
+"signin.footer.session" = "Archive TG keeps one session for each archive and asks its server to end it when you sign out.";
 "signin.notice.expired" = "Your session expired. Sign in again.";
 "signin.notice.localSignOut" = "Your server didn't confirm the sign-out, so your session there may still be active until it expires.";
 
@@ -144,8 +144,8 @@
 "archives.signOutOfAll.message" = "Archive TG asks each server to end its session and removes every login, the last server address and username, the cache and temporary file copies from this device. Files you saved elsewhere stay where you saved them.";
 "archives.signOutOfAll.failed.title" = "Nothing was signed out";
 "archives.signOutOfAll.failed.message" = "This device couldn't save the change. Try again.";
-"archives.unconfirmed %@" = "These servers didn't confirm the sign-out, so your sessions there may still be active until they expire: %@";
-"archives.unconfirmed.one %@" = "%@ didn't confirm the sign-out, so your session there may still be active until it expires.";
+"archives.unconfirmed %@" = "The servers of these archives didn't confirm the sign-out, so your sessions there may still be active until they expire: %@";
+"archives.unconfirmed.one %@" = "The server of this archive didn't confirm the sign-out, so your session there may still be active until it expires: %@";
 
 /* About. */
 "about.title" = "About";

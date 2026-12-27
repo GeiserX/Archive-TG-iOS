@@ -36,7 +36,7 @@ final class ArchiveServer: Sendable {
             let sent = request.body.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
             switch (request.method, request.path) {
             case ("GET", "/api/auth/check"):
-                if isOpen { return .json(#"{"authenticated": true, "auth_required": false}"#) }
+                if isOpen { return .json(#"{"authenticated": true, "auth_required": false, "no_download": false}"#) }
                 guard let session else { return .json(#"{"authenticated": false, "auth_required": true}"#) }
                 let off = box.state.withLock { $0.noDownload.contains(session.name) }
                 return .json(#"{"authenticated": true, "auth_required": true, "role": "\#(session.role)", "#
@@ -84,26 +84,33 @@ final class ArchiveServer: Sendable {
     }
 }
 
-/// App settings that tell a test of each write, and can refuse one.
+/// App settings in memory that tell a test of each write, and can refuse one. Hundreds of real ones, one for each moment of
+/// a test, are more than the simulator's settings service takes: it then refuses the writes of every app.
 final class WatchedDefaults: UserDefaults, @unchecked Sendable {
-    let suite: String
+    private(set) var values: [String: Any] = [:]
     var onChange: (() -> Void)?
     var refuses: Set<String> = []
 
-    init() {
-        suite = "tgarchive.tests.\(UUID().uuidString)"
-        super.init(suiteName: suite)!
-        set(true, forKey: "installMarker")
+    init(_ values: [String: Any] = ["installMarker": true]) {
+        self.values = values
+        super.init(suiteName: nil)!
     }
+
+    override func object(forKey key: String) -> Any? { values[key] }
+    override func string(forKey key: String) -> String? { values[key] as? String }
+    override func data(forKey key: String) -> Data? { values[key] as? Data }
+    override func bool(forKey key: String) -> Bool { values[key] as? Bool ?? false }
+    override func stringArray(forKey key: String) -> [String]? { values[key] as? [String] }
+    override func set(_ value: Bool, forKey key: String) { set(value as Any, forKey: key) }
 
     override func set(_ value: Any?, forKey key: String) {
         if refuses.contains(key) { return }
-        super.set(value, forKey: key)
+        values[key] = value
         onChange?()
     }
 
     override func removeObject(forKey key: String) {
-        super.removeObject(forKey: key)
+        values[key] = nil
         onChange?()
     }
 }
@@ -112,12 +119,15 @@ final class WatchedDefaults: UserDefaults, @unchecked Sendable {
 @MainActor
 final class Phone {
     let vault: MemoryVault
-    let defaults = WatchedDefaults()
+    let defaults: WatchedDefaults
     let files = FakeArchive.files()
     let cache = MockServer.cache()
     let now = Date()
 
-    init(_ vault: MemoryVault = MemoryVault()) { self.vault = vault }
+    init(_ vault: MemoryVault = MemoryVault(), defaults: WatchedDefaults = WatchedDefaults()) {
+        self.vault = vault
+        self.defaults = defaults
+    }
 
     /// Starts with these logins saved under made-up ids, and the first of them open unless `open` says otherwise.
     convenience init(_ logins: [StoredSession], open: Int? = 0) {
@@ -170,8 +180,7 @@ final class Phone {
     private var moments: [Moment] = []
 
     private func note() {
-        moments.append(Moment(records: vault.records, settings: defaults.persistentDomain(forName: defaults.suite) ?? [:],
-                              hasFiles: hasFiles))
+        moments.append(Moment(records: vault.records, settings: defaults.values, hasFiles: hasFiles))
     }
 
     /// Runs `work`, and gives a phone for each moment in it at which something was written: the same phone, had the app been
@@ -185,8 +194,7 @@ final class Phone {
         vault.onChange(nil)
         defaults.onChange = nil
         return try moments.map { moment in
-            let phone = Phone(MemoryVault(records: moment.records))
-            for (key, value) in moment.settings { phone.defaults.set(value, forKey: key) }
+            let phone = Phone(MemoryVault(records: moment.records), defaults: WatchedDefaults(moment.settings))
             if moment.hasFiles { try phone.leaveAFile() }
             return phone
         }

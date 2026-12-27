@@ -74,7 +74,7 @@
 "signin.token.prompt" = "Enlace compartido o token";
 "signin.token.footer" = "Pega el enlace completo o solo su token.";
 "signin.submit" = "Iniciar sesión";
-"signin.footer.session" = "Archive TG guarda este acceso en este dispositivo hasta que cierres la sesión. Entonces pide a tu servidor que la termine.";
+"signin.footer.session" = "Archive TG mantiene una sesión por cada archivo de chats y pide al servidor que la cierre cuando cierras sesión.";
 "signin.notice.expired" = "Tu sesión ha caducado. Vuelve a iniciar sesión.";
 "signin.notice.localSignOut" = "Tu servidor no ha confirmado el cierre de sesión, así que tu sesión puede seguir activa allí hasta que caduque.";
 
@@ -144,8 +144,8 @@
 "archives.signOutOfAll.message" = "Archive TG pide a cada servidor que cierre su sesión y elimina de este dispositivo todos los accesos, la última dirección y el último usuario, la caché y las copias temporales de archivos. Los archivos que guardaste en otro sitio se quedan donde los guardaste.";
 "archives.signOutOfAll.failed.title" = "No se ha cerrado ninguna sesión";
 "archives.signOutOfAll.failed.message" = "Este dispositivo no ha podido guardar el cambio. Inténtalo de nuevo.";
-"archives.unconfirmed %@" = "Estos servidores no han confirmado el cierre de sesión, así que tus sesiones pueden seguir activas allí hasta que caduquen: %@";
-"archives.unconfirmed.one %@" = "%@ no ha confirmado el cierre de sesión, así que tu sesión puede seguir activa allí hasta que caduque.";
+"archives.unconfirmed %@" = "Los servidores de estos archivos de chats no han confirmado el cierre de sesión, así que tus sesiones pueden seguir activas allí hasta que caduquen: %@";
+"archives.unconfirmed.one %@" = "El servidor de este archivo de chats no ha confirmado el cierre de sesión, así que tu sesión puede seguir activa allí hasta que caduque: %@";
 
 /* About. */
 "about.title" = "Acerca de";

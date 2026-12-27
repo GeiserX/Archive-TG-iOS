@@ -23,9 +23,10 @@ private struct ArchiveRow: View {
 
     @Environment(SessionStore.self) private var store
     @State private var asksToSignOut = false
+    @State private var isExpired = false
 
     private var isOpen: Bool { store.openArchive == archive.id }
-    private var needsSignIn: Bool { archive.needsSignIn(at: store.now()) }
+    private var needsSignIn: Bool { isExpired || archive.needsSignIn(at: store.now()) }
 
     var body: some View {
         Button(action: pick) {
@@ -70,6 +71,13 @@ private struct ArchiveRow: View {
                 .accessibilityIdentifier("archive.signOut")
         }
         .signOutQuestion(about: archive, name: text.name, isPresented: $asksToSignOut)
+        // The date can come while the row shows. The clock goes on while the app is not in front.
+        .task(id: archive) {
+            isExpired = false
+            guard !needsSignIn, let end = archive.login?.cookieExpires else { return }
+            try? await Task.sleep(for: .seconds(end.timeIntervalSince(store.now())))
+            if !Task.isCancelled { isExpired = archive.needsSignIn(at: store.now()) }
+        }
     }
 
     private var state: Text {

@@ -10,7 +10,7 @@ struct ArchiveText: Equatable {
     let extra: String?
     /// One short name for the button on the Chats screen.
     let short: String
-    /// How a question names it.
+    /// How a question and a notice name it: the words of its row.
     let name: String
 
     var lines: [String] { [title, detail, extra].compactMap(\.self) }
@@ -22,7 +22,6 @@ struct ArchiveText: Equatable {
             let extra = twins.count == 1 ? nil : (1...3).lazy.map { text.extra($0) }.enumerated().first { level, extra in
                 level == 2 || twins.count { $0.extra(level + 1) == extra } == 1
             }?.element
-            let full = [text.owner, text.title, extra].compactMap(\.self).joined(separator: " · ")
             let short = text.owner ?? text.title
             // The host too when two share the short name, and all of it when that is still not enough.
             let sameShort = plain.filter { ($0.owner ?? $0.title) == short }
@@ -31,7 +30,7 @@ struct ArchiveText: Equatable {
             let detailed = ([text.title, text.detail, extra] as [String?]).compactMap(\.self).joined(separator: " · ")
             return (archive.id, ArchiveText(title: text.title, detail: text.detail, extra: extra,
                                             short: sameShort.count == 1 ? short : isEnough ? withHost : detailed,
-                                            name: isEnough || sameShort.count == 1 ? full : detailed))
+                                            name: detailed))
         })
     }
 
@@ -69,9 +68,9 @@ struct ArchiveText: Equatable {
 }
 
 extension SessionStore {
-    /// What to say about the servers that did not confirm the last sign-out.
+    /// What to say about the archives whose server did not confirm the last sign-out.
     var signOutNotice: String? {
-        let names = signOutUnconfirmed.map(\.hostAndPort)
+        let names = signOutUnconfirmed.map(\.name)
         guard let first = names.first else { return nil }
         return names.count == 1 ? String(localized: "archives.unconfirmed.one \(first)")
             : String(localized: "archives.unconfirmed \(names.formatted(.list(type: .and)))")

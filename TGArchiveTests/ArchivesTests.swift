@@ -165,16 +165,27 @@ struct ArchivesTests {
         #expect(await phone.launch().openName == "ben")
     }
 
-    @Test("R3: the store itself stops the players")
-    func playersStop() async throws {
+    /// No view goes away here.
+    @Test("R3: the store itself stops the players", arguments: ["switch", "sign-out", "all", "end"])
+    func playersStop(way: String) async throws {
         let store = await two().launch()
         let item = AVPlayerItem(url: try voiceNoteFixture())
         let player = PlayerFactory.player(for: item)
-        let queue = PlayerFactory.watched(AVQueuePlayer(items: [AVPlayerItem(url: try voiceNoteFixture())]))
+        // As the full-screen viewer plays a GIF, which starts again by itself.
+        let queue = PlayerFactory.watched(AVQueuePlayer())
+        let looper = AVPlayerLooper(player: queue, templateItem: AVPlayerItem(url: try voiceNoteFixture()))
+        try await waitFor { queue.currentItem != nil }
         player.play()
-        await store.open("id-1")
+        queue.play()
+        switch way {
+        case "switch": await store.open("id-1")
+        case "sign-out": await store.signOut()
+        case "all": await store.signOutOfAll()
+        default: await store.sessionEnded()
+        }
+        try await Task.sleep(for: .milliseconds(200))
         #expect(player.currentItem == nil && player.rate == 0)
-        #expect(queue.currentItem == nil && queue.items().isEmpty)
+        #expect(queue.currentItem == nil && queue.items().isEmpty, "the GIF goes on: \(looper.loopCount)")
     }
 
     @Test("R3: A, B and A again: each opening is a new one, and what comes late from an older one changes nothing")
@@ -262,6 +273,33 @@ struct ArchivesTests {
         #expect(!phone.hasFiles && phone.list?.isCleanupDue == false)
     }
 
+    @Test("R3: a switch or an add that fails keeps the cleanup due that an earlier switch still owes", arguments: ["switch", "add"])
+    func cleanupStaysDue(what: String) async throws {
+        // Closed in the middle of a switch to an archive that this device cannot read now.
+        let phone = Phone([home.saved("ana"), work.saved("ben"), work.saved("cleo")], open: 1)
+        var list = try #require(phone.list)
+        list.isCleanupDue = true
+        _ = list.write(to: phone.defaults)
+        try phone.leaveAFile()
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: phone.files.root.appending(path: "chat/1").path())
+        phone.vault.refuse([.load])
+        let store = await phone.launch()
+        #expect(store.phase == .archives)
+        if what == "switch" {
+            await store.open("id-2")
+            #expect(store.problem == .unreadable)
+        } else {
+            store.startAdding()
+            try await store.connect(home.url)
+            await #expect(throws: SessionError.notSaved) { try await store.signIn(username: "dora", password: "right") }
+        }
+        #expect(phone.hasFiles && phone.list?.isCleanupDue == true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: phone.files.root.appending(path: "chat/1").path())
+        phone.vault.refuse([])
+        #expect(await phone.launch().openName == "ben")
+        #expect(!phone.hasFiles)
+    }
+
     // MARK: - R4, the launch
 
     @Test("R4: a launch opens the one that was open and asks no other server")
@@ -320,6 +358,31 @@ struct ArchivesTests {
         #expect(await phone.launch().names == ["ana.maria", "ben"])
     }
 
+    @Test("R5: a sign-in to an expired row as someone who has a row already, open or not, leaves one row and one record",
+          arguments: [true, false])
+    func expiredRowAsAnother(isOpen: Bool) async throws {
+        let phone = Phone([home.saved("ana", expires: .distantPast), home.saved("ben"), work.saved("cleo")], open: isOpen ? 1 : 2)
+        let gate = MockServer.Gate()
+        // The check of the open one is still on its way, and would write to its record.
+        home.special { request in
+            guard request.path == "/api/auth/check", request.cookie == "viewer_auth=ben-saved" else { return nil }
+            var answer = MockServer.Response.json(#"{"authenticated": true, "auth_required": true, "no_download": true}"#)
+            answer.gate = gate
+            return answer
+        }
+        let store = phone.store()
+        let launch = Task { await store.restore() }
+        try await waitFor { store.open != nil }
+        await store.open("id-0")
+        try await store.signIn(username: "ben", password: "right")
+        gate.open()
+        await launch.value
+        try await waitFor { home.logouts == ["viewer_auth=ben-saved"] }
+        #expect(store.names == ["ben", "cleo"] && store.openName == "ben" && store.open?.noDownload == false)
+        #expect(Set(phone.vault.records.keys) == Set(store.archives.map(\.id)))
+        #expect(await phone.launch().names == ["ben", "cleo"])
+    }
+
     @Test("R5: a server that lost its login setup says nothing about the login", arguments: ["setup_required", "proxy_auth"])
     func noVerdict(answer: String) async throws {
         let phone = two()
@@ -332,7 +395,7 @@ struct ArchivesTests {
     @Test("R5: a named login whose server is open to all by now keeps its name")
     func becameOpen() async throws {
         let phone = two()
-        home.special { _ in .json(#"{"authenticated": true, "auth_required": false}"#) }
+        home.special { _ in .json(#"{"authenticated": true, "auth_required": false, "no_download": false}"#) }
         let store = await phone.launch()
         #expect(store.openName == "ana" && store.open?.noDownload == false)
         #expect(phone.vault.records["id-0"]?.username == "ana" && phone.vault.records["id-0"]?.role == .viewer)
@@ -515,6 +578,25 @@ struct ArchivesTests {
         #expect(await phone.launch().names == ["ana", "ben"])
     }
 
+    @Test("R7: when this device does not save the new one, the old one stays as it is, open or not",
+          arguments: ["save", "load", "list"], [true, false])
+    func againNotSaved(what: String, isOpen: Bool) async throws {
+        let phone = Phone([home.saved("ana"), work.saved("ben")], open: isOpen ? 0 : 1)
+        let store = await phone.launch()
+        store.startAdding()
+        try await store.connect(home.url)
+        if what == "list" { phone.defaults.refuses = [ArchiveList.key] } else { phone.vault.refuse([what == "save" ? .save : .load]) }
+        await #expect(throws: SessionError.notSaved) { try await store.signIn(username: "ana", password: "right") }
+        phone.defaults.refuses = []
+        phone.vault.refuse([])
+        #expect(home.logouts == ["viewer_auth=ana#1"] && home.sessions == ["ana-saved"])
+        #expect(store.openName == (isOpen ? "ana" : "ben") && store.open?.client.hasEnded == false)
+        #expect(phone.vault.records["id-0"]?.cookie == "ana-saved" && phone.vault.records.count == 2)
+        await store.open("id-0")
+        #expect(store.openName == "ana")
+        #expect(await phone.launch().openName == "ana")
+    }
+
     @Test("R7: an app closed at any moment of it has that login once")
     func againClosed() async throws {
         let phone = two()
@@ -644,7 +726,7 @@ struct ArchivesTests {
         await store.signOutOfAll()
         #expect(store.phase == .connect && store.archives.isEmpty && phone.vault.records.isEmpty && !phone.hasFiles)
         #expect(home.sessions.isEmpty && work.sessions.isEmpty)
-        #expect(store.signOutUnconfirmed == dead.map(\.address))
+        #expect(store.signOutUnconfirmed.map(\.server) == dead.map(\.address))
         let notice = try #require(store.signOutNotice)
         #expect(dead.allSatisfy { notice.contains($0.mock.host) } && !notice.contains(home.mock.host))
         #expect(store.lastServer == nil && store.lastUsername == nil)
@@ -685,11 +767,13 @@ struct ArchivesTests {
         let phone = two()
         let store = await phone.launch()
         try phone.leaveAFile()
+        phone.defaults.set("ana", forKey: "lastUsername")
         let closed = try await phone.closedAtEachWrite { await store.signOutOfAll() }
         for (place, phone) in closed.enumerated() {
             let store = await phone.launch()
             #expect(place == 0 ? store.names == ["ana", "ben"] : store.phase == .connect && store.archives.isEmpty)
             #expect(place == 0 || phone.vault.records.isEmpty && !phone.hasFiles)
+            #expect(place == 0 || store.lastServer == nil && store.lastUsername == nil, "the address or the name stays")
         }
     }
 

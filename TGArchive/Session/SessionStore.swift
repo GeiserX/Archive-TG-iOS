@@ -125,6 +125,18 @@ final class SessionStore {
         case notSignedOut
     }
 
+    /// The sign-in form that a login is sent from. The screen can have moved on before the tap is worked off.
+    struct SignInForm: Equatable, Sendable {
+        let server: ServerAddress
+        let row: String?
+    }
+
+    /// An archive whose server did not confirm its sign-out, named as its row was.
+    struct Unconfirmed: Equatable, Sendable {
+        let server: ServerAddress
+        let name: String
+    }
+
     private(set) var phase: Phase = .restoring
     private(set) var adding: AddStep?
     var problem: Problem?
@@ -132,8 +144,8 @@ final class SessionStore {
     private(set) var isSigningIn = false
     /// The check of the open archive could not reach the server. The session is kept; the screen shows a banner.
     private(set) var connectionProblem: APIError?
-    /// The servers that did not confirm the last sign-out. A session may still be active there.
-    private(set) var signOutUnconfirmed: [ServerAddress] = []
+    /// The archives whose server did not confirm the last sign-out. A session may still be active there.
+    private(set) var signOutUnconfirmed: [Unconfirmed] = []
 
     /// The saved logins, in the order they were added.
     var archives: [SavedArchive] { list.ids.map { rows[$0] ?? SavedArchive(id: $0, record: nil) } }
@@ -191,6 +203,8 @@ final class SessionStore {
         static let installMarker = "installMarker"
         /// Of the versions that kept one login: the `id` of the one that a launch may bring back, empty once it is over.
         static let currentLogin = "currentLogin"
+        /// A second copy of `ArchiveList.over`, for a list that cannot be read any more.
+        static let over = "archivesOver"
     }
 
     private enum Credential {
@@ -232,7 +246,13 @@ final class SessionStore {
     /// the user's server sessions, and asks no server but that one's.
     func restore() async {
         let found = ArchiveList.read(from: defaults)
-        if case let .list(saved) = found { list = saved }
+        switch found {
+        case let .list(saved): list = saved
+        // The records are still there. Those of a login that was signed out must not come back with them.
+        case .unreadable: list.over = defaults.stringArray(forKey: Keys.over) ?? []
+        case .missing: break
+        }
+        forgetIfDue()
         // When the Keychain does not let a new install clean up, nothing but what this install itself saved may open.
         if !defaults.bool(forKey: Keys.installMarker), !(await cleanUpAfterReinstall()), found == .missing {
             phase = .connect
@@ -243,6 +263,8 @@ final class SessionStore {
         }
         importOldLogin()
         readRecords()
+        // Nobody knows any more which one was open.
+        if found == .unreadable { update(evenUnsaved: true) { $0.open = nil } }
         retryDeletions()
         await resume()
     }
@@ -324,13 +346,20 @@ final class SessionStore {
             let old = sameLogins(as: record)
             let wasOpen = list.open.map(old.contains) ?? false
             rows[id] = SavedArchive(id: id, record: record)
-            update {
+            update(evenUnsaved: true) {
                 $0.put(id, inPlaceOf: old)
                 if wasOpen { ($0.open, $0.isCleanupDue) = (id, true) }
             }
         }
         for archive in archives where list.dead.contains(archive.id) || archive.login?.isExpired(at: now()) == true {
             removeCookie(of: archive.id)
+        }
+    }
+
+    /// The app is in front again: what this device did not give before can be there now.
+    func returnToFront() {
+        for id in list.ids where rows[id]?.login == nil {
+            if let record = (try? vault.load(id)) ?? nil { rows[id] = SavedArchive(id: id, record: record) }
         }
     }
 
@@ -441,6 +470,7 @@ final class SessionStore {
         let mine = turn
         if list.isCleanupDue { await tearDown { await self.wipe(client: nil) } }
         guard mine == turn, phase == .restoring else { return }
+        guard list.open == id else { return phase = nothingOpen }
         remember(record.server, username: record.accountName)
         connectionProblem = nil
         signInRow = nil
@@ -466,7 +496,8 @@ final class SessionStore {
                 return true
             }
             connectionProblem = nil
-            confirm(noDownload: check.noDownload ?? false)
+            // A server that says nothing about downloads has not allowed them.
+            if let noDownload = check.noDownload { confirm(noDownload: noDownload) }
             return true
         } catch {
             // What a server asks for holds for whoever asks it next, also once this archive is left.
@@ -583,13 +614,14 @@ final class SessionStore {
         if let username { defaults.set(username, forKey: Keys.lastUsername) }
     }
 
-    func signIn(username: String, password: String) async throws(SessionError) {
-        try await signIn(with: .password(username: username, password: password))
+    /// `form` is where it was typed: a login never goes to the server of another one.
+    func signIn(username: String, password: String, from form: SignInForm? = nil) async throws(SessionError) {
+        try await signIn(with: .password(username: username, password: password), from: form)
     }
 
     /// The token is sent exactly as given: the server only needs a non-empty string.
-    func signIn(token: String) async throws(SessionError) {
-        try await signIn(with: .token(token))
+    func signIn(token: String, from form: SignInForm? = nil) async throws(SessionError) {
+        try await signIn(with: .token(token), from: form)
     }
 
     /// "Try the demo": opens the invented archive bundled in the app, while no archive is open. It signs nobody out and
@@ -620,9 +652,10 @@ final class SessionStore {
         }
     }
 
-    private func signIn(with credential: Credential) async throws(SessionError) {
+    private func signIn(with credential: Credential, from form: SignInForm?) async throws(SessionError) {
         guard !isSigningIn else { throw .busy }
         guard let server = signInServer else { throw .noServer }
+        if let form, form != SignInForm(server: server, row: signInArchive?.id) { throw .api(.transport(.cancelled)) }
         // A login that cannot be checked now would only spend one of the user's sessions.
         if let hold = signInHolds.error(for: server) ?? checkHolds.error(for: server) { throw .api(hold) }
         isSigningIn = true
@@ -688,7 +721,7 @@ final class SessionStore {
             cookieExpires: cookie.expiresDate,
             username: check.username ?? response.username,
             role: StoredSession.Role(serverRole: check.role ?? response.role),
-            noDownload: check.noDownload ?? response.noDownload ?? false
+            noDownload: check.noDownload ?? response.noDownload ?? true
         )
         var typed: String?
         switch credential {
@@ -742,18 +775,16 @@ final class SessionStore {
         turn += 1
         let mine = turn
         retryDeletions()
-        signOutUnconfirmed.removeAll { $0 == record.server }
+        signOutUnconfirmed.removeAll { $0.server == record.server }
         remember(record.server, username: username ?? record.accountName)
-        if session != nil {
-            await leave()
-        } else {
-            await tearDown { await self.wipe(client: nil) }
-        }
+        // It is saved, so a cancel that comes now is too late: the flow is over before anything is waited for.
         adding = nil
+        signInRow = nil
+        await leave()
         if mine == turn {
-            signInRow = nil
-            connectionProblem = nil
-            phase = .ready(Session(stored: record, client: makeClient(record.server, cookie: record.cookie)))
+            // Its own sign-out can have come meanwhile.
+            phase = list.open == id
+                ? .ready(Session(stored: record, client: makeClient(record.server, cookie: record.cookie))) : nothingOpen
         }
         // Not waited for: the new archive is open, and the old session has no other use.
         for record in replaced { Task { _ = await self.logout(record) } }
@@ -786,7 +817,7 @@ final class SessionStore {
         guard let session, session.stored.id == id else { return await signOutClosed(archive) }
         turn += 1
         rechecking?.cancel()
-        let stored = session.stored
+        let stored = session.stored, name = name(of: id)
         // The next screen shows while the server is still asked: an older answer says nothing about this session.
         signOutUnconfirmed = []
         // From this write on no launch brings the login back, whether or not its record can be deleted.
@@ -801,7 +832,7 @@ final class SessionStore {
         retryDeletions()
         await tearDown {
             await self.stopWork()
-            if !(await self.logout(stored)) { self.signOutUnconfirmed.append(stored.server) }
+            if !(await self.logout(stored)) { self.signOutUnconfirmed.append(.init(server: stored.server, name: name)) }
             self.retryDeletions()
             await self.wipe(client: session.client)
         }
@@ -810,7 +841,7 @@ final class SessionStore {
     /// Ends a saved login without opening it. Only its own server is asked, and only when there is a session to end.
     private func signOutClosed(_ archive: SavedArchive) async {
         signOutUnconfirmed = []
-        let login = leaving(archive.id)
+        let login = leaving(archive.id), name = name(of: archive.id)
         update(evenUnsaved: true) { $0.remove([archive.id]) }
         rows[archive.id] = nil
         retryDeletions()
@@ -820,7 +851,7 @@ final class SessionStore {
             signInRow = nil
             phase = nothingOpen
         }
-        if let login, !(await logout(login)) { signOutUnconfirmed.append(login.server) }
+        if let login, !(await logout(login)) { signOutUnconfirmed.append(.init(server: login.server, name: name)) }
     }
 
     /// The record of a login that is about to be deleted, with the cookie its server is to end. Nil when no session is left
@@ -834,11 +865,12 @@ final class SessionStore {
     /// when that write fails nobody is signed out. The servers are asked together, and a dead one holds up no other.
     func signOutOfAll() async {
         guard !list.ids.isEmpty else { return }
-        let logins = list.ids.compactMap(leaving)
+        let logins = list.ids.compactMap { id in leaving(id).map { ($0, Unconfirmed(server: $0.server, name: name(of: id))) } }
         let open = session
         guard update({
             $0.remove($0.ids)
-            $0.isCleanupDue = true
+            // This is what a person does before the device goes to someone else.
+            ($0.isCleanupDue, $0.isForgetDue) = (true, true)
         }) else {
             problem = .notSignedOut
             return
@@ -847,26 +879,29 @@ final class SessionStore {
         rechecking?.cancel()
         rows = [:]
         (adding, signInRow, signOutUnconfirmed) = (nil, nil, [])
-        // This is what a person does before the device goes to someone else.
-        defaults.removeObject(forKey: Keys.lastServer)
-        defaults.removeObject(forKey: Keys.lastUsername)
+        forgetIfDue()
         phase = .connect
         retryDeletions()
         await tearDown {
             await self.stopWork()
-            let silent = await withTaskGroup(of: ServerAddress?.self) { group in
-                for login in logins { group.addTask { await self.logout(login) ? nil : login.server } }
-                var silent: Set<ServerAddress> = []
-                for await server in group { if let server { silent.insert(server) } }
-                return silent
+            let silent = await withTaskGroup(of: Int?.self) { group in
+                for (place, login) in logins.enumerated() { group.addTask { await self.logout(login.0) ? nil : place } }
+                var silent: [Int] = []
+                for await place in group { if let place { silent.append(place) } }
+                return silent.sorted()
             }
-            // Each server once, in the order of the list.
-            self.signOutUnconfirmed = logins.map(\.server).reduce(into: []) {
-                if silent.contains($1), !$0.contains($1) { $0.append($1) }
-            }
+            self.signOutUnconfirmed = silent.map { logins[$0].1 }
             self.retryDeletions()
             await self.wipe(client: open?.client)
         }
+    }
+
+    /// Also at a launch: the app can be closed right after the write that took the logins out of use.
+    private func forgetIfDue() {
+        guard list.isForgetDue else { return }
+        defaults.removeObject(forKey: Keys.lastServer)
+        defaults.removeObject(forKey: Keys.lastUsername)
+        update { $0.isForgetDue = false }
     }
 
     private func exitDemo() async {
@@ -907,7 +942,7 @@ final class SessionStore {
 
     /// Asks the server of a saved login to end its session. True when none is left there.
     private func logout(_ login: StoredSession) async -> Bool {
-        guard login.cookie != nil else { return true }
+        guard login.cookie != nil, !login.isExpired(at: now()) else { return true }
         // Not the session's own client, which the wipe ends.
         let client = makePassingClient(login.server, cookie: login.cookie)
         defer { client.urlSession.finishTasksAndInvalidate() }
@@ -924,6 +959,9 @@ final class SessionStore {
             return error == .unauthorized
         }
     }
+
+    /// As its row reads now.
+    private func name(of id: String) -> String { ArchiveText.all(archives)[id]?.name ?? "" }
 
     private func stopWork() async {
         rechecking?.cancel()
@@ -954,7 +992,10 @@ final class SessionStore {
         if next == list, ArchiveList.read(from: defaults) == .list(list) { return true }
         let isSaved = next.write(to: defaults)
         if !isSaved { Self.log.error("the list of archives was not saved") }
-        if isSaved || evenUnsaved { list = next }
+        if isSaved || evenUnsaved {
+            list = next
+            if defaults.stringArray(forKey: Keys.over) ?? [] != next.over { defaults.set(next.over, forKey: Keys.over) }
+        }
         return isSaved
     }
 
