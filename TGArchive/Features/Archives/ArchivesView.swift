@@ -53,17 +53,10 @@ struct ArchiveSwitcher: View {
     var body: some View {
         if let id = store.openArchive, let text = ArchiveText.all(store.archives)[id] {
             Button { isPresented = true } label: {
-                HStack(spacing: 4) {
-                    Text(verbatim: text.short)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .imageScale(.small)
-                }
-                .font(.subheadline.weight(.semibold))
-                .frame(maxWidth: min(width, 240))
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
+                SwitcherLabel(text: text)
+                    .frame(maxWidth: min(width, 240))
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel(Text("archives.switch.open \(text.short)"))
             .accessibilityIdentifier("archives.switch")
@@ -104,6 +97,28 @@ struct ArchiveSwitcher: View {
         case .add: store.startAdding()
         case nil: break
         }
+    }
+}
+
+/// The words on that button. Where the room ends, the name gives way and not what tells two with one name apart.
+struct SwitcherLabel: View {
+    let text: ArchiveText
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(verbatim: text.lead)
+                .truncationMode(.middle)
+            if let mark = text.mark {
+                Text(verbatim: mark)
+                    .truncationMode(.middle)
+                    .layoutPriority(1)
+            }
+            Image(systemName: "chevron.up.chevron.down")
+                .imageScale(.small)
+                .layoutPriority(2)
+        }
+        .lineLimit(1)
+        .font(.subheadline.weight(.semibold))
     }
 }
 

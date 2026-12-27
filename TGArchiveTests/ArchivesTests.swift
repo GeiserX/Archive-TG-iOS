@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import SwiftUI
 import Synchronization
 import Testing
 @testable import TGArchive
@@ -949,5 +950,46 @@ struct ArchivesTests {
         #expect(Set(texts.values.map(\.short)).count == many.count, "\(texts.values.map(\.short).sorted())")
         #expect(Set(texts.values.map(\.name)).count == many.count, "\(texts.values.map(\.name).sorted())")
         #expect(texts[many[7].id]?.short == "d.example" && texts[many[1].id]?.short.contains("b.example") == true)
+    }
+
+    @Test("The button says what tells two archives with one name apart, and nothing longer", arguments: [
+        (["https://a.example/one", "https://a.example/two"], ["/one", "/two"]),
+        (["https://a.example:8443/tg", "https://a.example:9443/tg"], [":8443", ":9443"]),
+        (["https://a.example", "https://a.example/two"], ["a.example", "/two"]),
+        (["https://a.example/tg", "https://b.example/tg"], ["a.example", "b.example"]),
+        (["https://a.example/one", "https://a.example/two", "https://b.example/one"], ["a.example/one", "/two", "b.example"]),
+    ])
+    func marks(addresses: [String], marks: [String]) throws {
+        let saved = try addresses.map {
+            SavedArchive(id: $0, record: StoredSession(server: try #require(ServerAddress.parse($0)).address, cookie: "c",
+                                                       cookieExpires: nil, username: "ana", role: .viewer, noDownload: false))
+        }
+        let texts = ArchiveText.all(saved)
+        #expect(addresses.map { texts[$0]?.mark } == marks)
+        #expect(addresses.allSatisfy { texts[$0]?.lead == "ana" })
+    }
+
+    @Test("A long name on the button gives way to what tells two apart, at every text size",
+          arguments: [(DynamicTypeSize.large, 40), (.accessibility1, 60), (.accessibility5, 110)])
+    func markIsNotCut(size: DynamicTypeSize, width: Int) throws {
+        // The right end of the button, where the mark and the arrows are.
+        func end(_ lead: String, _ mark: String) throws -> [UInt8] {
+            let text = ArchiveText(title: "", detail: "", extra: nil, lead: lead, mark: mark, name: "")
+            let label = SwitcherLabel(text: text).frame(width: 240, height: 80, alignment: .trailing).dynamicTypeSize(size)
+            let renderer = ImageRenderer(content: label)
+            renderer.scale = 1
+            let image = try #require(renderer.cgImage?.cropping(to: CGRect(x: 240 - width, y: 0, width: width, height: 80)))
+            var pixels = [UInt8](repeating: 0, count: width * 80)
+            let context = try #require(CGContext(data: &pixels, width: width, height: 80, bitsPerComponent: 8, bytesPerRow: width,
+                                                 space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            context.setFillColor(gray: 1, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: width, height: 80))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: 80))
+            return pixels
+        }
+        let short = try end("", "/two")
+        #expect(Set(short).count > 1, "something is drawn")
+        #expect(try end("a-name-that-is-far-too-long-for-the-button", "/two") == short)
+        #expect(try end("", "/one") != short)
     }
 }

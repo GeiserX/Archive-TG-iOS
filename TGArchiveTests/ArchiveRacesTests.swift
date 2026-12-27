@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import Synchronization
 import Testing
 @testable import TGArchive
 
@@ -424,6 +425,29 @@ struct ArchiveRacesTests {
         #expect(screen.element { $0.contains(host) }?.accessibilityValue != state)
         #expect(await screen.wait { $0.element { $0.contains(host) }?.accessibilityValue == state })
         #expect(work.mock.requests.isEmpty)
+    }
+
+    @Test("R5: the rows follow the clock of the device, also when it is set to a later or an earlier time")
+    func clockIsSet() async throws {
+        let phone = Phone([home.saved("ana"), work.saved("ben", expires: Date().addingTimeInterval(86_400))], open: nil)
+        let ahead = Mutex(0.0)
+        let store = SessionStore(vault: phone.vault, defaults: phone.defaults, configuration: MockServer.configuration(),
+                                 cache: phone.cache, files: phone.files,
+                                 now: { Date().addingTimeInterval(ahead.withLock { $0 }) })
+        await store.restore()
+        let screen = try HostedScreen(ArchivesView().environment(store))
+        let host = work.mock.host, state = String(localized: "archives.state.signInAgain")
+        func isMarked(_ screen: HostedScreen) -> Bool { screen.element { $0.contains(host) }?.accessibilityValue == state }
+        #expect(await screen.wait { $0.element { $0.contains(host) } != nil })
+        #expect(!isMarked(screen))
+        for (seconds, marked) in [(172_800.0, true), (0, false)] {
+            ahead.withLock { $0 = seconds }
+            NotificationCenter.default.post(name: .NSSystemClockDidChange, object: nil)
+            #expect(await screen.wait { isMarked($0) == marked })
+        }
+        // A list that opens later reads the clock again, without a word from the system.
+        ahead.withLock { $0 = 172_800 }
+        #expect(await (try HostedScreen(ArchivesView().environment(store))).wait(until: isMarked))
     }
 
     @Test("R9: two archives of one server are told apart in the notice, with the words of their rows")

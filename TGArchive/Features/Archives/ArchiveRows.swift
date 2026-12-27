@@ -23,12 +23,15 @@ private struct ArchiveRow: View {
 
     @Environment(SessionStore.self) private var store
     @State private var asksToSignOut = false
-    @State private var isExpired = false
+    @Environment(\.scenePhase) private var scenePhase
+    /// Counts the looks at the clock: each one draws the row again, with the date of that moment.
+    @State private var looks = 0
 
     private var isOpen: Bool { store.openArchive == archive.id }
-    private var needsSignIn: Bool { isExpired || archive.needsSignIn(at: store.now()) }
+    private var needsSignIn: Bool { archive.needsSignIn(at: store.now()) }
 
     var body: some View {
+        let needsSignIn = looks >= 0 && self.needsSignIn
         Button(action: pick) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -71,13 +74,20 @@ private struct ArchiveRow: View {
                 .accessibilityIdentifier("archive.signOut")
         }
         .signOutQuestion(about: archive, name: text.name, isPresented: $asksToSignOut)
-        // The date can come while the row shows. The clock goes on while the app is not in front.
-        .task(id: archive) {
-            isExpired = false
+        // The date can come while the row shows, and the clock of the device can be set, to a later or an earlier time.
+        .task(id: Look(archive: archive, number: looks)) {
             guard !needsSignIn, let end = archive.login?.cookieExpires else { return }
             try? await Task.sleep(for: .seconds(end.timeIntervalSince(store.now())))
-            if !Task.isCancelled { isExpired = archive.needsSignIn(at: store.now()) }
+            if !Task.isCancelled { looks += 1 }
         }
+        .onAppear { looks += 1 }
+        .onChange(of: scenePhase) { looks += 1 }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemClockDidChange).receive(on: RunLoop.main)) { _ in looks += 1 }
+    }
+
+    private struct Look: Equatable {
+        let archive: SavedArchive
+        let number: Int
     }
 
     private var state: Text {

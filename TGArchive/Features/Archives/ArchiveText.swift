@@ -8,11 +8,14 @@ struct ArchiveText: Equatable {
     let detail: String
     /// What tells it from another one with the same words, else nil.
     let extra: String?
-    /// One short name for the button on the Chats screen.
-    let short: String
+    /// The button on the Chats screen: the account name or the label of the share link, else the host.
+    let lead: String
+    /// And what tells it from another one with the same lead, as short as it can be: the button has little room.
+    let mark: String?
     /// How a question and a notice name it: the words of its row.
     let name: String
 
+    var short: String { [lead, mark].compactMap(\.self).joined(separator: " · ") }
     var lines: [String] { [title, detail, extra].compactMap(\.self) }
 
     static func all(_ archives: [SavedArchive]) -> [String: ArchiveText] {
@@ -22,15 +25,14 @@ struct ArchiveText: Equatable {
             let extra = twins.count == 1 ? nil : (1...3).lazy.map { text.extra($0) }.enumerated().first { level, extra in
                 level == 2 || twins.count { $0.extra(level + 1) == extra } == 1
             }?.element
-            let short = text.owner ?? text.title
-            // The host too when two share the short name, and all of it when that is still not enough.
-            let sameShort = plain.filter { ($0.owner ?? $0.title) == short }
-            let withHost = [text.owner, text.title].compactMap(\.self).joined(separator: " · ")
-            let isEnough = sameShort.count { $0.title == text.title } == 1
-            let detailed = ([text.title, text.detail, extra] as [String?]).compactMap(\.self).joined(separator: " · ")
+            let lead = text.owner ?? text.title
+            let sameLead = plain.filter { ($0.owner ?? $0.title) == lead }
+            let mark = sameLead.count == 1 ? nil : text.marks.indices.first { mark in
+                text.marks[mark] != nil && sameLead.count { $0.marks[mark] == text.marks[mark] } == 1
+            }.flatMap { text.marks[$0] } ?? extra
             return (archive.id, ArchiveText(title: text.title, detail: text.detail, extra: extra,
-                                            short: sameShort.count == 1 ? short : isEnough ? withHost : detailed,
-                                            name: detailed))
+                                            lead: lead, mark: mark == lead ? nil : mark,
+                                            name: [text.title, text.detail, extra].compactMap(\.self).joined(separator: " · ")))
         })
     }
 
@@ -39,6 +41,8 @@ struct ArchiveText: Equatable {
         let detail: String
         /// The account name or the label of the share link.
         let owner: String?
+        /// What can tell two with one owner apart: the host, the port, the path, both, the role, all of it.
+        let marks: [String?]
         private let path: String?
         private let added: Date?
 
@@ -47,7 +51,7 @@ struct ArchiveText: Equatable {
                 // Its number in the list tells it from the next one.
                 title = String(localized: "archives.unreadable \(place)")
                 detail = String(localized: "archives.unreadable.detail")
-                (owner, path, added) = (nil, nil, nil)
+                (owner, marks, path, added) = (nil, [], nil, nil)
                 return
             }
             title = login.server.hostAndPort
@@ -55,6 +59,9 @@ struct ArchiveText: Equatable {
             owner = login.accountName ?? login.linkLabel
             path = login.server.baseURL.path().nonBlank
             added = login.added
+            let role = SettingsModel.roleLabel(for: login), place = title + (path ?? "")
+            let port = title == login.server.host ? nil : login.server.baseURL.port.map { ":\($0)" }
+            marks = [login.server.host, port, path, place, role, [place, role].compactMap(\.self).joined(separator: " · ")]
         }
 
         /// The path, then the date it was added too, then the time.
