@@ -558,7 +558,12 @@ final class SessionStore {
         signInRow = nil
         let session = Session(stored: record, client: makeClient(record.server, cookie: record.cookie), isPolicyKnown: false)
         phase = .ready(session)
-        if !(await verify(session, isFirst: true)) { verifyLater(session) }
+        if let hold = checkHolds.error(for: record.server) {
+            connectionProblem = hold
+        } else if await verify(session, isFirst: true) {
+            return
+        }
+        verifyLater(session)
     }
 
     /// Asks the server whether the session lasts and whether it may download files. False when it did not say.
@@ -1105,9 +1110,9 @@ final class SessionStore {
     private func wipe(client: APIClient?) async {
         // Before the client ends: a download it cancels would give its turn to one that waits.
         await stopWork()
-        cache.removeAllCachedResponses()
         // Never `invalidateAndCancel()` here: views still holding this client would crash on their next request.
-        client?.end()
+        await client?.endAndWait()
+        cache.removeAllCachedResponses()
         for step in wipeSteps {
             await step()
         }

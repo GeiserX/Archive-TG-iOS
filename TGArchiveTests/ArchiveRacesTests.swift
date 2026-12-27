@@ -568,6 +568,62 @@ struct ArchiveRacesTests {
         #expect(home.mock.requests.count == asked)
     }
 
+    @Test("R3: files of one archive that cannot be deleted are never given out for another, and go as soon as they can")
+    func filesThatStay() async throws {
+        let phone = two()
+        for (server, text) in [(home, "ana's"), (work, "ben's")] {
+            server.special { $0.path.hasPrefix("/media/") ? .init(body: Data(text.utf8)) : nil }
+        }
+        let store = await phone.launch()
+        func file(_ key: String) async throws -> URL {
+            try await store.files.download(ref: "chat", key: key, fileName: "photo.jpg", client: try #require(store.open).client)
+        }
+        let first = try await file("1")
+        let lock = { (isOn: Bool) in try FileManager.default.setAttributes([.immutable: isOn], ofItemAtPath: first.path(percentEncoded: false)) }
+        try lock(true)
+        defer { try? lock(false) }
+        await store.open("id-1")
+        #expect(store.openName == "ben" && FileManager.default.fileExists(atPath: first.path(percentEncoded: false)))
+        // The same message: an error, and not the file of the other one. Any other one works.
+        await #expect(throws: MediaFailure.self) { try await file("1") }
+        #expect(try String(contentsOf: await file("2"), encoding: .utf8) == "ben's")
+        #expect(phone.list?.isCleanupDue == true)
+        try lock(false)
+        await store.open("id-0")
+        #expect(!FileManager.default.fileExists(atPath: first.path(percentEncoded: false)) && phone.list?.isCleanupDue == false)
+    }
+
+    @Test("R3: the shared cache is emptied only when nothing of the old archive runs any more")
+    func cacheAfterTheRequests() async throws {
+        final class WatchedCache: URLCache, @unchecked Sendable {
+            var before: (() -> Void)?
+            override func removeAllCachedResponses() { before?(); super.removeAllCachedResponses() }
+        }
+        let phone = two(), cache = WatchedCache(memoryCapacity: 1024 * 1024, diskCapacity: 0, directory: nil)
+        home.special { request in
+            guard request.path == "/api/stats" else { return nil }
+            var answer = MockServer.Response.json("{}")
+            answer.gate = MockServer.Gate()
+            return answer
+        }
+        let store = SessionStore(vault: phone.vault, defaults: phone.defaults, configuration: MockServer.configuration(), cache: cache,
+                                 files: phone.files)
+        await store.restore()
+        let client = try #require(store.open).client
+        let request = Task { try? await client.data(for: .stats) }
+        try await waitFor { home.mock.requests(to: "/api/stats").count == 1 }
+        var running: [Int] = []
+        cache.before = {
+            let count = Mutex(-1), done = DispatchSemaphore(value: 0)
+            client.urlSession.getAllTasks { tasks in count.withLock { $0 = tasks.count }; done.signal() }
+            done.wait()
+            running.append(count.withLock { $0 })
+        }
+        await store.open("id-1")
+        #expect(running == [0] && client.hasEnded && store.openName == "ben")
+        _ = await request.value
+    }
+
     // MARK: - Servers and clocks
 
     @Test("R15: the first session of an open server has the server's word about downloads too, and silence keeps them off",
@@ -636,6 +692,17 @@ struct ArchiveRacesTests {
         await store.open("id-0")
         #expect(store.phase == .signIn(home.address, prefilledToken: nil, reason: .expired) && store.phaseArchive?.id == "id-0")
         #expect(phone.vault.records["id-0"]?.cookie == nil && !phone.hasFiles && home.logouts.isEmpty && home.checks == 1)
+    }
+
+    @Test("R3: a server that asked for a pause is not asked again by a switch away and back")
+    func pauseAcrossSwitches() async throws {
+        let phone = two()
+        home.special { $0.path == "/api/auth/check" ? .json("{}", status: 503, headers: ["Retry-After": "60"]) : nil }
+        let store = await phone.launch()
+        #expect(home.checks == 1)
+        await store.open("id-1")
+        await store.open("id-0")
+        #expect(home.checks == 1 && store.openName == "ana" && store.open?.noDownload == true && store.connectionProblem != nil)
     }
 
     @Test("R6: the account name of one server is not offered to a saved archive of another")

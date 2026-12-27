@@ -60,6 +60,18 @@ final class APIClient: Sendable {
         }
     }
 
+    /// The same, and waits until nothing runs any more, so that no late answer is still stored. For a second at most: a
+    /// request that hangs must not hold up the next archive.
+    func endAndWait() async {
+        end()
+        for _ in 0..<100 {
+            let tasks = await urlSession.allTasks
+            if tasks.isEmpty { return }
+            for task in tasks { task.cancel() }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
     /// The session is over: nothing that this client brought may be kept.
     var hasEnded: Bool { ended.withLock { $0 } }
 
