@@ -196,6 +196,40 @@ final class ArchivesTests: DemoTestCase {
         XCTAssertEqual(rows.count, 1)
         XCTAssertTrue(row(firstHost).isSelected)
     }
+
+    /// The only archive ends, and its reader looks at another server, goes back, and at last removes it.
+    func testNothingTypedStaysOnTheSignInScreens() async throws {
+        guard let url = Demo.otherURL else { throw XCTSkip("TGARCHIVE_DEMO_URL_2 is not set") }
+        otherURL = url
+        let admin = try await Admin(url: otherURL)
+        let link = try await admin.makeLink(named: "Trip")
+        try launchSignedOut()
+        signIn(token: link.token, on: otherURL)
+        try await admin.delete(link)
+        await admin.signOut()
+        app.launch()
+        XCTAssertTrue(element("signin.token").waitForExistence(timeout: 20))
+        replaceText(in: element("signin.token"), with: "synthetic-token")
+
+        let address = app.textFields["connect.address"]
+        for _ in 0..<2 {
+            element("signin.changeServer").tap()
+            XCTAssertTrue(address.waitForExistence(timeout: 10))
+            XCTAssertEqual(address.value as? String, otherURL, "what was typed before is still there")
+            replaceText(in: address, with: "https://archive.example/#token=synthetic")
+            element("connect.cancel").tap()
+            XCTAssertTrue(address.waitForNonExistence(timeout: 10))
+        }
+        XCTAssertFalse((element("signin.token").value as? String ?? "").contains("synthetic"))
+        replaceText(in: element("signin.token"), with: "synthetic-token")
+        let remove = element("archives.remove")
+        for _ in 0..<4 where !(remove.exists && remove.isHittable) { app.collectionViews.firstMatch.swipeUp() }
+        remove.tap()
+        openSignIn(on: otherURL)
+        app.segmentedControls.buttons["Share link"].tap()
+        XCTAssertTrue(element("signin.token").waitForExistence(timeout: 10))
+        XCTAssertFalse((element("signin.token").value as? String ?? "").contains("synthetic"), "the token is still there")
+    }
 }
 
 /// The owner of a demo server, over its API.
