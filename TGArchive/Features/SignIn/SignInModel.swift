@@ -26,8 +26,8 @@ final class SignInModel {
     @ObservationIgnored private let lockout: Duration
     @ObservationIgnored private var unlock: Task<Void, Never>?
 
-    init(prefilledToken: String?, username: String?, lockout: Duration = .seconds(60)) {
-        method = prefilledToken == nil ? .account : .shareLink
+    init(prefilledToken: String?, username: String?, startsWithLink: Bool = false, lockout: Duration = .seconds(60)) {
+        method = prefilledToken == nil && !startsWithLink ? .account : .shareLink
         token = prefilledToken ?? ""
         self.username = username ?? ""
         self.lockout = lockout

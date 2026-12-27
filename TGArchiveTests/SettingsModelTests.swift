@@ -29,15 +29,15 @@ struct SettingsModelTests {
     @Test("Who is signed in: owner and viewer show their name, a share link its label, an open server neither")
     func signedInAs() {
         let owner = stored(role: .master, username: "admin")
-        #expect(SettingsModel.accountName(for: owner) == "admin")
+        #expect(owner.accountName == "admin")
         #expect(SettingsModel.roleLabel(for: owner) == String(localized: "settings.role.master"))
 
         let viewer = stored(role: .viewer, username: "family")
-        #expect(SettingsModel.accountName(for: viewer) == "family")
+        #expect(viewer.accountName == "family")
         #expect(SettingsModel.roleLabel(for: viewer) == String(localized: "settings.role.viewer"))
 
         let link = stored(role: .token, username: "token:Hike photos")
-        #expect(SettingsModel.accountName(for: link) == nil)
+        #expect(link.accountName == nil)
         #expect(SettingsModel.roleLabel(for: link).contains("Hike photos"))
         #expect(!SettingsModel.roleLabel(for: link).contains("token:"))
 
@@ -45,7 +45,7 @@ struct SettingsModelTests {
         #expect(SettingsModel.roleLabel(for: unnamed) == String(localized: "settings.role.token"))
 
         let open = stored(role: .anonymous, username: nil)
-        #expect(SettingsModel.accountName(for: open) == nil)
+        #expect(open.accountName == nil)
         #expect(SettingsModel.roleLabel(for: open) == String(localized: "settings.role.anonymous"))
 
         let labels = [owner, viewer, unnamed, open].map(SettingsModel.roleLabel(for:))
@@ -95,17 +95,17 @@ struct SettingsModelTests {
         server.respond { _ in .json(#"{"detail": "Not authenticated"}"#, status: 401) }
         await model.load(session, store: store)
         #expect(store.phase == .signIn(server.address, prefilledToken: nil, reason: .ended))
-        #expect(vault.stored == nil)
+        #expect(vault.stored?.cookie == nil)
     }
 
     @Test("Sign out tells the server with the cookie, then wipes the session and returns to sign-in")
     func signOut() async throws {
         let server = MockServer(handler: FakeArchive.handler(signedIn: "auth-check-token"))
-        let (store, _) = try await signedIn(server, token: true)
+        let (store, session) = try await signedIn(server, token: true)
         #expect(vault.stored != nil)
         let model = SettingsModel()
 
-        await model.signOut(using: store)
+        await model.signOut(session, using: store)
 
         let logout = try #require(server.requests(to: "/api/logout").last)
         #expect(logout.cookie == "viewer_auth=\(FakeArchive.cookie)")
@@ -118,8 +118,8 @@ struct SettingsModelTests {
     @Test("The server address and the username stay after a sign-out, as its question says")
     func staysToFillIn() async throws {
         let server = MockServer(handler: FakeArchive.handler())
-        let (store, _) = try await signedIn(server)
-        await SettingsModel().signOut(using: store)
+        let (store, session) = try await signedIn(server)
+        await SettingsModel().signOut(session, using: store)
         #expect(vault.stored == nil)
         #expect(store.lastServer == server.address.baseURL.absoluteString)
         #expect(store.lastUsername == "admin")
@@ -148,8 +148,9 @@ struct SettingsModelTests {
         try await store.connect(server.address.baseURL.absoluteString)
         let before = server.requests.count
         let model = SettingsModel()
+        guard case let .ready(session) = store.phase else { Issue.record("no session"); return }
 
-        await model.signOut(using: store)
+        await model.signOut(session, using: store)
 
         #expect(server.requests.count == before)
         #expect(store.phase == .connect)
@@ -192,6 +193,8 @@ struct SettingsModelTests {
         }
         let (store, session) = try await signedIn(server)
         let screen = try HostedScreen(SettingsView(session: session).environment(store))
+        // Tall enough for the whole form: a row out of sight has no element.
+        screen.window.frame.size.height = 1600
         let signOut = String(localized: "settings.signOut"), figure = String(localized: "settings.stats.messages")
         #expect(await screen.wait { $0.element(signOut) != nil && !server.requests(to: "/api/stats").isEmpty })
         let before = try #require(screen.element(signOut)).accessibilityFrame

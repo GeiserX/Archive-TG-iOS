@@ -19,25 +19,45 @@ struct KeychainStoreTests {
 
     @Test("Save, load, overwrite and delete one item")
     func roundTrip() throws {
-        defer { try? store.delete() }
-        #expect(try store.load() == nil)
-        try store.save(Self.session)
-        #expect(try store.load() == Self.session)
+        defer { try? store.delete("current") }
+        #expect(try store.load("current") == nil)
+        try store.save(Self.session, as: "current")
+        #expect(try store.load("current") == Self.session)
 
         let other = StoredSession(server: Self.session.server, cookie: nil, cookieExpires: nil, username: nil,
                                   role: .anonymous, noDownload: false)
-        try store.save(other)
-        #expect(try store.load() == other)
+        try store.save(other, as: "current")
+        #expect(try store.load("current") == other)
 
-        try store.delete()
-        #expect(try store.load() == nil)
-        try store.delete()
+        try store.delete("current")
+        #expect(try store.load("current") == nil)
+        try store.delete("current")
+    }
+
+    @Test("R1: each login has an item of its own, and one that is broken or deleted takes no other with it")
+    func several() throws {
+        defer { for name in ["a", "b", "c"] { try? store.delete(name) } }
+        #expect(try store.names() == [])
+        for name in ["a", "b"] { try store.save(Self.session, as: name) }
+        let broken: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: store.service,
+            kSecAttrAccount as String: "c",
+            kSecValueData as String: Data("not json".utf8),
+        ]
+        #expect(SecItemAdd(broken as CFDictionary, nil) == errSecSuccess)
+        #expect(try store.names() == ["a", "b", "c"])
+        #expect(try store.load("c") == nil)
+        #expect(try store.load("a") == Self.session)
+        try store.delete("a")
+        #expect(try store.names() == ["b"])
+        #expect(try store.load("b") == Self.session)
     }
 
     @Test("The item stays on this device, readable after first unlock, never synchronized")
     func attributes() throws {
-        defer { try? store.delete() }
-        try store.save(Self.session)
+        defer { try? store.delete("current") }
+        try store.save(Self.session, as: "current")
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: store.service,
@@ -55,7 +75,7 @@ struct KeychainStoreTests {
 
     @Test("An item that no longer decodes reads as nil and is removed")
     func corruptItem() throws {
-        defer { try? store.delete() }
+        defer { try? store.delete("current") }
         let add: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: store.service,
@@ -63,7 +83,7 @@ struct KeychainStoreTests {
             kSecValueData as String: Data("not json".utf8),
         ]
         #expect(SecItemAdd(add as CFDictionary, nil) == errSecSuccess)
-        #expect(try store.load() == nil)
+        #expect(try store.load("current") == nil)
         let probe: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: store.service,

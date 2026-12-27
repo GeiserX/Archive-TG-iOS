@@ -1,0 +1,191 @@
+import SwiftUI
+
+/// The saved archives as rows of a form: a tap opens one, a swipe or the row's accessibility action signs it out. Settings,
+/// the list and the sign-in and connect screens share them.
+struct ArchiveRows: View {
+    var archives: [SavedArchive]
+    let pick: (SavedArchive) -> Void
+
+    @Environment(SessionStore.self) private var store
+
+    var body: some View {
+        let texts = ArchiveText.all(store.archives)
+        ForEach(archives) { archive in
+            if let text = texts[archive.id] { ArchiveRow(archive: archive, text: text) { pick(archive) } }
+        }
+    }
+}
+
+private struct ArchiveRow: View {
+    let archive: SavedArchive
+    let text: ArchiveText
+    let pick: () -> Void
+
+    @Environment(SessionStore.self) private var store
+    @State private var asksToSignOut = false
+
+    private var isOpen: Bool { store.openArchive == archive.id }
+    private var needsSignIn: Bool { archive.needsSignIn(at: store.now()) }
+
+    var body: some View {
+        Button(action: pick) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: text.title)
+                        .foregroundStyle(.primary)
+                    Group {
+                        Text(verbatim: text.detail)
+                        if let extra = text.extra { Text(verbatim: extra) }
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    if needsSignIn {
+                        Label("archives.state.signInAgain", systemImage: "exclamationmark.circle")
+                            .font(.subheadline)
+                            .foregroundStyle(.tint)
+                    }
+                }
+                Spacer(minLength: 0)
+                if isOpen {
+                    Image(systemName: "checkmark")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(.tint)
+                }
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        // Without it a form tints all words of a button.
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: text.lines.joined(separator: ", ")))
+        .accessibilityValue(state)
+        .accessibilityAddTraits(isOpen ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction(named: Text(signOutTitle)) { asksToSignOut = true }
+        .accessibilityIdentifier("archive.row")
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            // Not a destructive role: the row would leave before the question is answered.
+            Button(signOutTitle) { asksToSignOut = true }
+                .tint(.red)
+                .accessibilityIdentifier("archive.signOut")
+        }
+        .signOutQuestion(about: archive, name: text.name, isPresented: $asksToSignOut)
+    }
+
+    private var state: Text {
+        if needsSignIn { return Text("archives.state.signInAgain") }
+        return isOpen ? Text("archives.state.open") : Text(verbatim: "")
+    }
+
+    private var signOutTitle: LocalizedStringKey { archive.isOpenServer ? "settings.disconnect" : "settings.signOut" }
+}
+
+extension View {
+    /// Asks before `archive` is signed out, naming it. On a row or a button, not on a form: an iPad points at it.
+    func signOutQuestion(about archive: SavedArchive?, name: String, isPresented: Binding<Bool>) -> some View {
+        modifier(SignOutQuestion(archive: archive, name: name, isPresented: isPresented))
+    }
+}
+
+private struct SignOutQuestion: ViewModifier {
+    let archive: SavedArchive?
+    let name: String
+    @Binding var isPresented: Bool
+    @Environment(SessionStore.self) private var store
+
+    private var isOpenServer: Bool { archive?.isOpenServer == true }
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog(
+            isOpenServer ? Text("settings.disconnect.confirm.title \(name)") : Text("settings.signOut.confirm.title \(name)"),
+            isPresented: $isPresented, titleVisibility: .visible
+        ) {
+            Button(role: .destructive) {
+                guard let archive else { return }
+                Task { @MainActor in await store.signOut(archive.id) }
+            } label: {
+                Text(isOpenServer ? LocalizedStringKey("settings.disconnect") : LocalizedStringKey("settings.signOut"))
+            }
+            .accessibilityIdentifier("settings.signOut.confirm")
+        } message: {
+            Text(verbatim: message)
+        }
+    }
+
+    private var message: String {
+        let isOpen = archive.map { store.openArchive == $0.id } ?? false
+        let what = switch (archive?.login?.role, isOpen) {
+        case (.anonymous, true): String(localized: "settings.disconnect.confirm.message")
+        case (.anonymous, false): String(localized: "archives.disconnect.row.message")
+        case (.token, true): String(localized: "archives.signOut.link.message")
+        case (_, true): String(localized: "settings.signOut.confirm.message")
+        case (_, false): String(localized: "archives.signOut.row.message")
+        }
+        return store.archives.count > 1 ? what + " " + String(localized: "archives.signOut.othersStay") : what
+    }
+}
+
+/// "Sign Out of All", with its one question. It shows when two or more are saved.
+struct SignOutOfAllButton: View {
+    @Environment(SessionStore.self) private var store
+    @State private var asks = false
+
+    var body: some View {
+        if store.archives.count > 1 {
+            Button("archives.signOutOfAll", role: .destructive) { asks = true }
+                .accessibilityIdentifier("archives.signOutOfAll")
+                .confirmationDialog(Text("archives.signOutOfAll.title \(store.archives.count)"), isPresented: $asks,
+                                    titleVisibility: .visible) {
+                    Button("archives.signOutOfAll", role: .destructive) {
+                        Task { @MainActor in await store.signOutOfAll() }
+                    }
+                    .accessibilityIdentifier("archives.signOutOfAll.confirm")
+                } message: {
+                    Text("archives.signOutOfAll.message")
+                }
+        }
+    }
+}
+
+struct AddArchiveButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { Label("archives.add", systemImage: "plus") }
+            .accessibilityIdentifier("archives.add")
+    }
+}
+
+/// The servers that did not confirm the last sign-out, as a row of its own.
+struct SignOutNotice: View {
+    @Environment(SessionStore.self) private var store
+
+    var body: some View {
+        if let notice = store.signOutNotice {
+            Section {
+                Label { Text(verbatim: notice) } icon: { Image(systemName: "info.circle") }
+                    .accessibilityIdentifier("archives.unconfirmed")
+            }
+        }
+    }
+}
+
+/// The other saved archives, on the screens that show while none is open.
+struct SavedArchivesSection: View {
+    /// The one that the screen is about.
+    var except: String?
+    @Environment(SessionStore.self) private var store
+
+    var body: some View {
+        let others = store.archives.filter { $0.id != except }
+        if !others.isEmpty {
+            Section {
+                ArchiveRows(archives: others) { archive in
+                    Task { @MainActor in await store.open(archive.id) }
+                }
+            } header: {
+                Text("archives.title")
+            }
+        }
+    }
+}

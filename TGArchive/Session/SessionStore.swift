@@ -10,13 +10,28 @@ enum EndReason: Hashable, Sendable {
     case ended
 }
 
-/// A signed-in session: what the Keychain keeps, and the client that talks with its cookie.
+/// A signed-in session: what the Keychain keeps, and the client that talks with its cookie. Each opening of an archive makes
+/// a new one, so what comes late from an older opening never counts for this one, not even for the same archive.
 struct Session: Equatable, Sendable {
-    let stored: StoredSession
+    var stored: StoredSession
     let client: APIClient
+    /// The server has said whether this login may download files. A saved archive opens before it did.
+    var isPolicyKnown = true
+    /// Which opening this is, for the screens.
+    let opening: UUID
+
+    init(stored: StoredSession, client: APIClient, isPolicyKnown: Bool = true) {
+        self.stored = stored
+        self.client = client
+        self.isPolicyKnown = isPolicyKnown
+        opening = UUID()
+    }
+
+    /// Off until the server allows it.
+    var noDownload: Bool { stored.noDownload || !isPolicyKnown }
 
     static func == (lhs: Session, rhs: Session) -> Bool {
-        lhs.stored == rhs.stored && lhs.client === rhs.client
+        lhs.stored == rhs.stored && lhs.client === rhs.client && lhs.isPolicyKnown == rhs.isPolicyKnown
     }
 }
 
@@ -40,12 +55,14 @@ enum SessionError: Error, Equatable, Sendable {
     case otherServer
     /// The app guessed https for a local address typed without http:// or https://, and nothing answered.
     case nothingOverHTTPS
+    /// This device did not store the new login, so it was not opened.
+    case notSaved
     case api(APIError)
 
     /// The same try can work later. A refused password or link, or a wrong address, stays refused.
     var canRetry: Bool {
         switch self {
-        case .nothingOverHTTPS: true
+        case .nothingOverHTTPS, .notSaved: true
         case let .api(error): error.canRetry
         case .invalidAddress, .setupRequired, .proxyAuthUnsupported, .busy, .noServer, .wrongCredentials, .invalidLink, .otherServer: false
         }
@@ -72,47 +89,95 @@ enum SessionError: Error, Equatable, Sendable {
         case .invalidLink: String(localized: "session.error.invalidLink")
         case .otherServer: String(localized: "session.error.otherServer")
         case .nothingOverHTTPS: String(localized: "connect.error.noHTTPS")
+        case .notSaved: String(localized: "session.error.notSaved")
         case let .api(error): error.message
         }
     }
 }
 
-/// The one owner of session state. One install holds at most one server session, the app never creates one
-/// the user did not ask for, and every way out runs the same local wipe.
+/// The one owner of session state. The device keeps a list of logins, and one of them at most is open: one client, one
+/// cache, one player. The app never creates a server session the user did not ask for, and every way out of an archive
+/// runs the same local wipe.
 @MainActor @Observable
 final class SessionStore {
     enum Phase: Equatable {
         case restoring
         case connect
+        /// Archives are saved, and none is open.
+        case archives
         case signIn(ServerAddress, prefilledToken: String?, reason: EndReason?)
         case ready(Session)
     }
 
+    /// Where "Add Archive" stands. It runs over whatever `phase` shows and changes nothing of that before the new login
+    /// works.
+    enum AddStep: Equatable {
+        case connect
+        /// `row` is the saved archive that needs a new sign-in, when the user came from one.
+        case signIn(ServerAddress, prefilledToken: String?, reason: EndReason?, row: String?)
+    }
+
+    /// What the user asked for and this device did not do.
+    enum Problem: Equatable {
+        /// The Keychain does not let the app read that login now.
+        case unreadable
+        /// Sign Out of All could not be written, so nobody was signed out.
+        case notSignedOut
+    }
+
     private(set) var phase: Phase = .restoring
+    private(set) var adding: AddStep?
+    var problem: Problem?
     /// True while a sign-in request is in flight.
     private(set) var isSigningIn = false
-    /// The launch check could not reach the server. The session is kept; the screen shows a banner.
+    /// The check of the open archive could not reach the server. The session is kept; the screen shows a banner.
     private(set) var connectionProblem: APIError?
-    /// The server that did not confirm the last sign-out. Its session may still be active there.
-    private(set) var signOutUnconfirmedAt: ServerAddress?
+    /// The servers that did not confirm the last sign-out. A session may still be active there.
+    private(set) var signOutUnconfirmed: [ServerAddress] = []
+
+    /// The saved logins, in the order they were added.
+    var archives: [SavedArchive] { list.ids.map { rows[$0] ?? SavedArchive(id: $0, record: nil) } }
+    /// The one that is open now.
+    var openArchive: String? { if let session, !session.isDemo { session.stored.id } else { nil } }
+    /// The archive that the sign-in screen is about, when it is about a saved one.
+    var signInArchive: SavedArchive? {
+        if case let .signIn(_, _, _, row) = adding { return row.flatMap(archive) }
+        return adding == nil ? phaseArchive : nil
+    }
+    /// The same for the sign-in screen under the add flow.
+    var phaseArchive: SavedArchive? {
+        if case .signIn = phase { signInRow.flatMap(archive) } else { nil }
+    }
 
     /// The last server address, to prefill the connect screen.
     var lastServer: String? { defaults.string(forKey: Keys.lastServer) }
-    /// The last account name, to prefill the sign-in screen.
+    /// The last account name on that server, to prefill the sign-in screen.
     var lastUsername: String? { defaults.string(forKey: Keys.lastUsername) }
 
     /// The downloaded files of the session.
     @ObservationIgnored let files: FileStore
 
+    private var list = ArchiveList()
+    /// What the records say, without the cookies. A login whose record cannot be read has none.
+    private var rows: [String: SavedArchive] = [:]
+    /// The saved archive that the sign-in screen of `phase` is about.
+    private var signInRow: String?
+
     @ObservationIgnored private let vault: any SessionVault
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let configuration: URLSessionConfiguration
     @ObservationIgnored private let cache: URLCache
-    @ObservationIgnored private let now: () -> Date
+    @ObservationIgnored private let recheck: Duration
+    @ObservationIgnored let now: () -> Date
     @ObservationIgnored private var stopSteps: [@MainActor () async -> Void] = []
     @ObservationIgnored private var wipeSteps: [@MainActor () async -> Void] = []
     /// The end of the last session, on the server and here. Everything that ends one or starts one waits for it.
     @ObservationIgnored private var teardown: Task<Void, Never>?
+    /// Asks the server of the open archive again, after it did not answer.
+    @ObservationIgnored private var rechecking: Task<Void, Never>?
+    /// The number of the user's last step from one archive or sign-in to another. A probe or a sign-in that an older step
+    /// began moves nothing any more, however late its answer comes.
+    @ObservationIgnored private var turn = 0
     /// The servers that asked to wait before the next sign-in, and before the next `GET /api/auth/check`, whoever sends it.
     /// Each try makes its own client, so the store remembers.
     @ObservationIgnored private var signInHolds = Holds<ServerAddress>()
@@ -124,8 +189,7 @@ final class SessionStore {
         static let lastServer = "lastServer"
         static let lastUsername = "lastUsername"
         static let installMarker = "installMarker"
-        /// The `id` of the only login that a launch may bring back, empty once it is over. Missing after an update from a
-        /// version that gave logins no `id`.
+        /// Of the versions that kept one login: the `id` of the one that a launch may bring back, empty once it is over.
         static let currentLogin = "currentLogin"
     }
 
@@ -134,14 +198,16 @@ final class SessionStore {
         case token(String)
     }
 
+    /// `recheck` is the wait before the first new question to a server that did not answer the check.
     init(vault: any SessionVault = KeychainStore(), defaults: UserDefaults = .standard,
          configuration: URLSessionConfiguration = .default, cache: URLCache = APIClient.sharedCache,
-         files: FileStore = .shared, now: @escaping () -> Date = Date.init) {
+         files: FileStore = .shared, recheck: Duration = .seconds(5), now: @escaping () -> Date = Date.init) {
         self.vault = vault
         self.defaults = defaults
         self.configuration = configuration
         self.cache = cache
         self.files = files
+        self.recheck = recheck
         self.now = now
     }
 
@@ -151,101 +217,339 @@ final class SessionStore {
         stopSteps.append(step)
     }
 
-    /// Adds a step to the local wipe that runs on sign-out and when the session ends: the media loader's
-    /// purge, the player.
+    /// Adds a step to the local wipe that runs whenever an archive is left: the media loader's purge.
     func addWipeStep(_ step: @escaping @MainActor () async -> Void) {
         wipeSteps.append(step)
     }
 
+    private var session: Session? { if case let .ready(session) = phase { session } else { nil } }
+
+    func archive(_ id: String) -> SavedArchive? { list.ids.contains(id) ? rows[id] ?? SavedArchive(id: id, record: nil) : nil }
+
     // MARK: - Launch
 
-    /// Loads the stored session. Never signs in on its own, so a launch never spends one of the user's
-    /// server sessions.
+    /// Reads the saved logins and opens the one that was open. Never signs in on its own, so a launch never spends one of
+    /// the user's server sessions, and asks no server but that one's.
     func restore() async {
-        if !defaults.bool(forKey: Keys.installMarker) {
-            guard await cleanUpAfterReinstall() else {
-                phase = .connect
-                return
-            }
-        }
-        let current = defaults.string(forKey: Keys.currentLogin)
-        var stored: StoredSession?
-        do {
-            // Once the last login is over, what the Keychain holds does not count, whether or not it can be read.
-            if current != "" { stored = try vault.load() }
-        } catch {
-            // The session can be there and not readable now, so everything of it stays.
-            Self.log.error("keychain read failed: \(String(describing: error), privacy: .public)")
+        let found = ArchiveList.read(from: defaults)
+        if case let .list(saved) = found { list = saved }
+        // When the Keychain does not let a new install clean up, nothing but what this install itself saved may open.
+        if !defaults.bool(forKey: Keys.installMarker), !(await cleanUpAfterReinstall()), found == .missing {
             phase = .connect
             return
         }
-        guard let stored, stored.id == current else {
-            // An app that was closed in the middle of a sign-out has left them, or the Keychain did not delete the login.
-            if stored != nil || current != nil { deleteStored() }
-            cache.removeAllCachedResponses()
-            await files.clear()
-            phase = .connect
-            return
+        if found == .missing {
+            list.importDue = ArchiveList.OldLogin(current: defaults.string(forKey: Keys.currentLogin))
         }
-        if stored.isExpired(at: now()) {
-            phase = .signIn(stored.server, prefilledToken: nil, reason: .expired)
-            await tearDown { await self.wipeLocal(client: nil) }
-            return
-        }
-        let session = Session(stored: stored, client: makeClient(stored.server, cookie: stored.cookie))
-        phase = .ready(session)
-        await verify(session)
+        importOldLogin()
+        readRecords()
+        retryDeletions()
+        await resume()
     }
 
-    /// The Keychain outlives the app, so the first launch of a new install releases any session a previous
-    /// install left behind. False when the Keychain does not let it: then nothing may be restored, and the next launch
-    /// tries again.
+    /// The Keychain outlives the app, so the first launch of a new install releases every session a previous install left
+    /// behind. One that cannot be released does not keep the others. False when the Keychain does not let it: the next
+    /// launch tries again.
     private func cleanUpAfterReinstall() async -> Bool {
+        var isDone = true
+        var left: [(String, StoredSession?)] = []
         do {
-            if let leftover = try vault.load(), leftover.cookie != nil {
-                let client = makeClient(leftover.server, cookie: leftover.cookie)
-                _ = await logout(using: client)
-                client.urlSession.invalidateAndCancel()
+            for name in try vault.names() where !list.ids.contains(name) {
+                do { left.append((name, try vault.load(name))) } catch { isDone = false }
             }
-            try vault.delete()
         } catch {
             Self.log.error("cleanup after a reinstall failed: \(String(describing: error), privacy: .public)")
             return false
         }
-        defaults.set(true, forKey: Keys.installMarker)
-        return true
+        await withTaskGroup(of: Void.self) { group in
+            for case let (_, record?) in left { group.addTask { _ = await self.logout(record) } }
+        }
+        for (name, _) in left where !deleteRecord(name) { isDone = false }
+        if isDone { defaults.set(true, forKey: Keys.installMarker) }
+        return isDone
     }
+
+    /// Takes over the login of a version that kept only one, if that version would still have restored it. Its record stays
+    /// where it is and the list gets it in one write, so an app that is closed on the way finds the old state or the new
+    /// one. While the Keychain cannot be read the import stays due.
+    private func importOldLogin() {
+        guard let due = list.importDue else { return }
+        var next = list
+        next.importDue = nil
+        // Once that login was over, what the Keychain holds does not count, whether or not it can be read.
+        if due.current == "" {
+            next.over.append(oldRecordName)
+        } else {
+            let record: StoredSession?
+            do {
+                record = try vault.load(oldRecordName)
+            } catch {
+                Self.log.error("keychain read failed: \(String(describing: error), privacy: .public)")
+                update { $0 = list }
+                return
+            }
+            if let record, record.id == due.current {
+                // One that was added while the old one could not be read is newer.
+                let isThere = list.ids.contains { id in (try? vault.load(id)).flatMap { $0 }?.isSameLogin(as: record) == true }
+                if isThere {
+                    next.over.append(oldRecordName)
+                } else {
+                    if next.ids.isEmpty { next.open = oldRecordName }
+                    next.ids.insert(oldRecordName, at: 0)
+                }
+            } else if record != nil {
+                next.over.append(oldRecordName)
+            }
+        }
+        if update({ $0 = next }) { defaults.removeObject(forKey: Keys.currentLogin) }
+    }
+
+    /// Reads each record on its own, so one that fails takes no other with it.
+    private func readRecords() {
+        for id in list.ids {
+            do {
+                if let record = try vault.load(id) {
+                    rows[id] = SavedArchive(id: id, record: record)
+                } else {
+                    // A backup that came to another device brings the list and no logins.
+                    update {
+                        $0.remove([id])
+                        $0.over.removeAll { $0 == id }
+                    }
+                }
+            } catch {
+                Self.log.error("keychain read failed: \(String(describing: error), privacy: .public)")
+            }
+        }
+        // A login that was written just before the app was closed, or one of a list that cannot be read any more.
+        for id in (try? vault.names()) ?? [] where !list.ids.contains(id) && !list.over.contains(id) {
+            if id == oldRecordName, list.importDue != nil { continue }
+            guard let record = (try? vault.load(id)) ?? nil else { continue }
+            let old = sameLogins(as: record)
+            let wasOpen = list.open.map(old.contains) ?? false
+            rows[id] = SavedArchive(id: id, record: record)
+            update {
+                $0.put(id, inPlaceOf: old)
+                if wasOpen { ($0.open, $0.isCleanupDue) = (id, true) }
+            }
+        }
+        for archive in archives where list.dead.contains(archive.id) || archive.login?.isExpired(at: now()) == true {
+            removeCookie(of: archive.id)
+        }
+    }
+
+    /// Shows the archive that was open, or the list, or the connect screen.
+    private func resume() async {
+        guard let id = list.open, let archive = archive(id) else {
+            // An app that was closed in the middle of a sign-out has left them.
+            if list.importDue == nil { await tearDown { await self.wipe(client: nil) } }
+            phase = nothingOpen
+            return
+        }
+        if archive.needsSignIn(at: now()) {
+            phase = .signIn(archive.login!.server, prefilledToken: nil, reason: archive.endReason(at: now()))
+            signInRow = id
+            await tearDown { await self.wipe(client: nil) }
+            return
+        }
+        // The session can be there and not readable now, so everything of it stays.
+        guard let record = (try? vault.load(id)) ?? nil, !isOver(record, id: id) else {
+            phase = .archives
+            return
+        }
+        rows[id] = SavedArchive(id: id, record: record)
+        await show(record, as: id)
+    }
+
+    /// No request is sent for such a login. The row can have missed it while its record could not be read.
+    private func isOver(_ record: StoredSession, id: String) -> Bool {
+        list.dead.contains(id) || SavedArchive(id: id, record: record).needsSignIn(at: now())
+    }
+
+    private var nothingOpen: Phase { list.ids.isEmpty ? .connect : .archives }
 
     /// The user closed the launch check's banner.
     func dismissConnectionProblem() {
         connectionProblem = nil
     }
 
-    /// The launch check, run after the archive is already showing.
-    private func verify(_ session: Session) async {
+    // MARK: - Opening a saved archive
+
+    /// Switches to a saved archive. No server hears of it but its own. One whose session is over asks for a new sign-in,
+    /// over the archive that is open, if there is one.
+    func open(_ id: String) async {
+        guard let archive = archive(id), phase != .restoring else { return }
+        if openArchive == id { return }
+        turn += 1
+        if archive.needsSignIn(at: now()) {
+            removeCookie(of: id)
+            askForSignIn(archive)
+            return
+        }
+        // Read before anything is closed: a login that cannot be read changes nothing.
+        let record: StoredSession
+        do {
+            guard let found = try vault.load(id) else {
+                update { $0.remove([id]) }
+                retryDeletions()
+                problem = .unreadable
+                if session == nil { phase = nothingOpen }
+                return
+            }
+            record = found
+        } catch {
+            Self.log.error("keychain read failed: \(String(describing: error), privacy: .public)")
+            problem = .unreadable
+            return
+        }
+        rows[id] = SavedArchive(id: id, record: record)
+        if isOver(record, id: id) {
+            removeCookie(of: id)
+            if let archive = self.archive(id) { askForSignIn(archive) }
+            return
+        }
+        // One write: from here on the next launch opens this one, and clears what the other left before it does.
+        update { ($0.open, $0.isCleanupDue) = (id, true) }
+        await leave()
+        await show(record, as: id)
+    }
+
+    private func askForSignIn(_ archive: SavedArchive) {
+        guard let login = archive.login else { return }
+        let reason = archive.endReason(at: now())
+        if session != nil {
+            adding = .signIn(login.server, prefilledToken: nil, reason: reason, row: archive.id)
+        } else {
+            phase = .signIn(login.server, prefilledToken: nil, reason: reason)
+            signInRow = archive.id
+        }
+    }
+
+    /// Takes the open archive off the screen and clears everything of it here. Its server hears nothing.
+    private func leave() async {
+        let client = session?.client
+        phase = .restoring
+        connectionProblem = nil
+        await tearDown {
+            await self.stopWork()
+            await self.wipe(client: client)
+        }
+    }
+
+    /// The one way a saved archive opens: what another one left is cleared first, then it shows at once, with downloads off,
+    /// and its server is asked behind it.
+    private func show(_ found: StoredSession, as id: String) async {
+        // One from a version that kept a single login carries another name than its record.
+        var record = found
+        record.id = id
+        let mine = turn
+        if list.isCleanupDue { await tearDown { await self.wipe(client: nil) } }
+        guard mine == turn, phase == .restoring else { return }
+        remember(record.server, username: record.accountName)
+        connectionProblem = nil
+        signInRow = nil
+        let session = Session(stored: record, client: makeClient(record.server, cookie: record.cookie), isPolicyKnown: false)
+        phase = .ready(session)
+        if !(await verify(session, isFirst: true)) { verifyLater(session) }
+    }
+
+    /// Asks the server whether the session lasts and whether it may download files. False when it did not say.
+    private func verify(_ session: Session, isFirst: Bool) async -> Bool {
+        let server = session.stored.server
         do {
             let check: AuthCheck = try await session.client.get(.authCheck)
-            connectionProblem = nil
+            // The archive can have been left, and even opened again, while the answer was on its way.
+            guard self.session?.client === session.client else { return true }
             if check.authRequired && !check.authenticated {
+                // A server that lost its login setup says nothing about this login.
+                if check.setupRequired == true || check.proxyAuth == true {
+                    if isFirst { connectionProblem = check.setupRequired == true ? .setupRequired : .proxyAuthUnsupported }
+                    return false
+                }
                 await sessionEnded(session.client)
+                return true
             }
+            connectionProblem = nil
+            confirm(noDownload: check.noDownload ?? false)
+            return true
         } catch {
+            // What a server asks for holds for whoever asks it next, also once this archive is left.
+            let error = error == .unauthorized ? error : checkHolds.add(error, for: server)
+            guard self.session?.client === session.client else { return true }
             if error == .unauthorized {
                 await sessionEnded(session.client)
-            } else if !error.isCancellation {
-                connectionProblem = checkHolds.add(error, for: session.stored.server)
+                return true
+            }
+            if isFirst, !error.isCancellation { connectionProblem = error }
+            return false
+        }
+    }
+
+    /// The policy belongs to the login, so its record keeps the last answer.
+    private func confirm(noDownload: Bool) {
+        guard var session else { return }
+        let changed = session.stored.noDownload != noDownload
+        session.stored.noDownload = noDownload
+        session.isPolicyKnown = true
+        phase = .ready(session)
+        guard changed, let id = session.stored.id else { return }
+        do {
+            try vault.save(session.stored, as: id)
+        } catch {
+            Self.log.error("keychain write failed: \(String(describing: error), privacy: .public)")
+        }
+        rows[id] = SavedArchive(id: id, record: session.stored)
+    }
+
+    /// Downloads stay off until the server has said that they are allowed, so an archive that opened without a connection
+    /// asks again by itself, ever more rarely.
+    private func verifyLater(_ session: Session) {
+        rechecking?.cancel()
+        rechecking = Task { [weak self, recheck] in
+            var wait = recheck
+            while !Task.isCancelled {
+                try? await Task.sleep(for: wait)
+                guard !Task.isCancelled, let self, self.session?.client === session.client else { return }
+                if self.checkHolds.error(for: session.stored.server) == nil, await self.verify(session, isFirst: false) { return }
+                wait = min(wait * 2, .seconds(60))
             }
         }
     }
 
     // MARK: - Connect and sign in
 
+    /// "Add Archive": the connect and sign-in screens over whatever shows now. The open archive goes on.
+    func startAdding() {
+        guard phase != .restoring, session?.isDemo != true else { return }
+        turn += 1
+        adding = .connect
+    }
+
+    /// Another server than the one on the sign-in screen of the add flow.
+    func changeServerToAdd() {
+        guard adding != nil else { return }
+        turn += 1
+        adding = .connect
+    }
+
+    /// An answer that still comes opens nothing, and the session it made is released.
+    func cancelAdding() {
+        guard adding != nil else { return }
+        turn += 1
+        adding = nil
+    }
+
+    /// Whether a connect or a sign-in runs in the add flow. While an archive is open it always does.
+    private var isAdding: Bool { adding != nil || session != nil }
+
     /// Probes the typed or pasted address and moves to the next step: sign-in, or the archive itself when the
     /// server runs in anonymous mode. Cancelled, it changes nothing, however late the server answers.
     func connect(_ text: String) async throws(SessionError) {
         guard let parsed = ServerAddress.parse(text) else { throw .invalidAddress }
         if let hold = checkHolds.error(for: parsed.address) { throw .api(hold) }
-        let probe = makeClient(parsed.address, cookie: nil)
+        turn += 1
+        let mine = turn
+        let probe = makePassingClient(parsed.address)
         defer { probe.urlSession.finishTasksAndInvalidate() }
         let check: AuthCheck
         do {
@@ -262,17 +566,25 @@ final class SessionStore {
         if check.setupRequired == true { throw .setupRequired }
         if check.proxyAuth == true { throw .proxyAuthUnsupported }
         await teardown?.value
-        if Task.isCancelled { throw .api(.transport(.cancelled)) }
-        // Leaving the archive for another sign-in ends the session it showed, so a relaunch never brings
-        // back a server the user moved away from.
-        await releaseCurrentSession()
-        if Task.isCancelled { throw .api(.transport(.cancelled)) }
-        defaults.set(parsed.address.baseURL.absoluteString, forKey: Keys.lastServer)
+        if Task.isCancelled || mine != turn { throw .api(.transport(.cancelled)) }
         if !check.authRequired {
-            startAnonymous(at: parsed.address)
+            try await adopt(Self.anonymous(at: parsed.address), inPlaceOf: nil)
             return
         }
-        phase = .signIn(parsed.address, prefilledToken: parsed.token, reason: nil)
+        if isAdding {
+            adding = .signIn(parsed.address, prefilledToken: parsed.token, reason: nil, row: nil)
+        } else {
+            remember(parsed.address, username: nil)
+            signInRow = nil
+            phase = .signIn(parsed.address, prefilledToken: parsed.token, reason: nil)
+        }
+    }
+
+    /// What fills in the connect and sign-in screens. A name used on one server is never offered to another.
+    private func remember(_ server: ServerAddress, username: String?) {
+        if lastServer.flatMap({ ServerAddress.parse($0)?.address }) != server { defaults.removeObject(forKey: Keys.lastUsername) }
+        defaults.set(server.baseURL.absoluteString, forKey: Keys.lastServer)
+        if let username { defaults.set(username, forKey: Keys.lastUsername) }
     }
 
     func signIn(username: String, password: String) async throws(SessionError) {
@@ -284,18 +596,17 @@ final class SessionStore {
         try await signIn(with: .token(token))
     }
 
-    /// Opens the server shown on the sign-in screen without a login, for a server in anonymous mode.
-    func continueAnonymously() async {
-        guard case let .signIn(server, _, _) = phase else { return }
-        await releaseCurrentSession()
-        startAnonymous(at: server)
-    }
-
-    /// "Try the demo": opens the invented archive bundled in the app. Nothing is stored, so a relaunch shows
-    /// the connect screen again, and Exit Demo goes back there like a Disconnect. Cancelled, it opens nothing.
+    /// "Try the demo": opens the invented archive bundled in the app, while no archive is open. It signs nobody out and
+    /// nothing of it is stored, so a relaunch shows the list or the connect screen. Cancelled, it opens nothing.
     func startDemo() async throws(SessionError) {
-        await releaseCurrentSession()
-        if Task.isCancelled { throw .api(.transport(.cancelled)) }
+        guard session == nil, adding == nil else { throw .busy }
+        turn += 1
+        let mine = turn
+        await teardown?.value
+        await tearDown { await self.wipe(client: nil) }
+        if Task.isCancelled || mine != turn { throw .api(.transport(.cancelled)) }
+        // The demo's own files are cleared at its end, or at the next launch.
+        update { ($0.open, $0.isCleanupDue) = (nil, true) }
         let stored = StoredSession(server: DemoArchive.address, cookie: nil, cookieExpires: nil, username: nil,
                                    role: .anonymous, noDownload: false)
         connectionProblem = nil
@@ -304,10 +615,12 @@ final class SessionStore {
 
     /// Where a sign-in goes.
     var signInServer: ServerAddress? {
-        switch phase {
-        case let .signIn(server, _, _): server
-        case let .ready(session): session.stored.server
-        case .restoring, .connect: nil
+        switch (adding, phase) {
+        case let (.signIn(server, _, _, _), _): server
+        case (.connect, _): nil
+        case let (nil, .signIn(server, _, _)): server
+        case let (nil, .ready(session)): session.stored.server
+        case (nil, _): nil
         }
     }
 
@@ -318,13 +631,15 @@ final class SessionStore {
         if let hold = signInHolds.error(for: server) ?? checkHolds.error(for: server) { throw .api(hold) }
         isSigningIn = true
         defer { isSigningIn = false }
+        let mine = turn
+        let row = signInArchive?.id
 
-        // A sign-in never strands a server session: release the one this install holds first.
-        await releaseCurrentSession()
+        await teardown?.value
+        if mine != turn { throw .api(.transport(.cancelled)) }
         // The server can have asked for a pause meanwhile.
         if let hold = signInHolds.error(for: server) ?? checkHolds.error(for: server) { throw .api(hold) }
 
-        let client = makeClient(server, cookie: nil)
+        let client = makePassingClient(server)
         defer { client.urlSession.finishTasksAndInvalidate() }
         let response: LoginResponse
         let cookie: HTTPCookie?
@@ -345,56 +660,107 @@ final class SessionStore {
         }
 
         guard let cookie else {
+            if mine != turn { throw .api(.transport(.cancelled)) }
             // `/api/login` on a server in anonymous mode answers 200 with a message and sets no cookie.
             if response.message != nil {
-                startAnonymous(at: server)
+                try await adopt(Self.anonymous(at: server), inPlaceOf: row)
                 return
             }
             throw .api(.decoding("no session cookie in the sign-in answer"))
         }
 
-        let signedIn = makeClient(server, cookie: cookie.value)
+        let signedIn = makePassingClient(server, cookie: cookie.value)
+        defer { signedIn.urlSession.finishTasksAndInvalidate() }
         let check: AuthCheck
         do throws(APIError) {
+            // The user left this try while the server signed them in.
+            if mine != turn { throw .transport(.cancelled) }
             if let hold = checkHolds.error(for: server) { throw hold }
             check = try await signedIn.get(.authCheck)
+            if mine != turn { throw .transport(.cancelled) }
+            if !check.authenticated { throw .unauthorized }
         } catch {
             // Known before the sign-out, which can take a while.
             let error = checkHolds.add(error, for: server)
             _ = await logout(using: signedIn)
-            signedIn.urlSession.invalidateAndCancel()
             throw .api(error)
         }
-        guard check.authenticated else {
-            signedIn.urlSession.invalidateAndCancel()
-            throw .api(.unauthorized)
-        }
 
-        let stored = StoredSession(
+        var stored = StoredSession(
             server: server,
             cookie: cookie.value,
             cookieExpires: cookie.expiresDate,
             username: check.username ?? response.username,
             role: StoredSession.Role(serverRole: check.role ?? response.role),
-            noDownload: check.noDownload ?? response.noDownload ?? false,
-            id: UUID().uuidString
+            noDownload: check.noDownload ?? response.noDownload ?? false
         )
-        save(stored)
-        if case let .password(username, _) = credential {
-            defaults.set(username, forKey: Keys.lastUsername)
+        var typed: String?
+        switch credential {
+        case let .password(username, _): typed = username
+        case let .token(token): stored.linkFingerprint = StoredSession.fingerprint(ofToken: token)
         }
-        connectionProblem = nil
-        if signOutUnconfirmedAt == server { signOutUnconfirmedAt = nil }
-        phase = .ready(Session(stored: stored, client: signedIn))
+        do {
+            try await adopt(stored, inPlaceOf: row, username: typed)
+        } catch {
+            _ = await logout(using: signedIn)
+            throw error
+        }
     }
 
-    private func startAnonymous(at server: ServerAddress) {
-        let stored = StoredSession(server: server, cookie: nil, cookieExpires: nil, username: nil,
-                                   role: .anonymous, noDownload: false, id: UUID().uuidString)
-        save(stored)
-        connectionProblem = nil
-        if signOutUnconfirmedAt == server { signOutUnconfirmedAt = nil }
-        phase = .ready(Session(stored: stored, client: makeClient(server, cookie: nil)))
+    private static func anonymous(at server: ServerAddress) -> StoredSession {
+        StoredSession(server: server, cookie: nil, cookieExpires: nil, username: nil, role: .anonymous, noDownload: false)
+    }
+
+    private func sameLogins(as record: StoredSession) -> [String] {
+        list.ids.filter { rows[$0]?.login?.isSameLogin(as: record) == true }
+    }
+
+    /// Saves a login that the server has just confirmed, and opens it. It takes the place of the row it was asked for from,
+    /// and of an older one for the same login, whose session the server is then asked to end.
+    ///
+    /// The order holds at every step for an app that is closed there: the record is written first and changes nothing yet,
+    /// one write of the list then puts it in and takes the old ones out, and only after it is anything of them deleted.
+    private func adopt(_ login: StoredSession, inPlaceOf row: String?, username: String? = nil) async throws(SessionError) {
+        let id = UUID().uuidString
+        var record = login
+        (record.id, record.added) = (id, now())
+        let old = Set([row].compactMap(\.self) + sameLogins(as: record)).filter { archive($0) != nil }
+        let replaced = old.compactMap(leaving)
+        do {
+            try vault.save(record, as: id)
+            guard try vault.load(id) == record else { throw SessionError.notSaved }
+        } catch {
+            Self.log.error("keychain write failed: \(String(describing: error), privacy: .public)")
+            deleteRecord(id)
+            throw .notSaved
+        }
+        rows[id] = SavedArchive(id: id, record: record)
+        guard update({
+            $0.put(id, inPlaceOf: Array(old))
+            ($0.open, $0.isCleanupDue) = (id, true)
+        }) else {
+            rows[id] = nil
+            deleteRecord(id)
+            throw .notSaved
+        }
+        turn += 1
+        let mine = turn
+        retryDeletions()
+        signOutUnconfirmed.removeAll { $0 == record.server }
+        remember(record.server, username: username ?? record.accountName)
+        if session != nil {
+            await leave()
+        } else {
+            await tearDown { await self.wipe(client: nil) }
+        }
+        adding = nil
+        if mine == turn {
+            signInRow = nil
+            connectionProblem = nil
+            phase = .ready(Session(stored: record, client: makeClient(record.server, cookie: record.cookie)))
+        }
+        // Not waited for: the new archive is open, and the old session has no other use.
+        for record in replaced { Task { _ = await self.logout(record) } }
     }
 
     /// Runs the end of a session after the one before it, so none of them ever meets a newer session.
@@ -408,76 +774,148 @@ final class SessionStore {
         await task.value
     }
 
-    /// Ends the session this install holds, on the server and locally, without changing the phase.
-    private func releaseCurrentSession() async {
-        await tearDown { await self.release() }
-    }
-
-    private func release() async {
-        var client: APIClient?
-        var stored: StoredSession?
-        if case let .ready(session) = phase {
-            client = session.client
-            stored = session.stored
-            signOutUnconfirmedAt = nil
-            // The old session is gone from here on, whether or not the new sign-in works.
-            phase = .signIn(session.stored.server, prefilledToken: nil, reason: nil)
-        } else {
-            do {
-                stored = try vault.load()
-                if stored == nil { return }
-            } catch {
-                // A login can be there that cannot be read now. A launch keeps everything of it, but the next session
-                // must not start with its cache and downloads.
-                Self.log.error("keychain read failed: \(String(describing: error), privacy: .public)")
-            }
-        }
-        await stopWork()
-        if let stored, stored.cookie != nil {
-            let logoutClient = client ?? makeClient(stored.server, cookie: stored.cookie)
-            signOutUnconfirmedAt = await logout(using: logoutClient) ? nil : stored.server
-            client = logoutClient
-        }
-        await wipeLocal(client: client)
-    }
-
     // MARK: - Sign out and session end
 
-    /// Settings' Sign out (Disconnect on an anonymous server): tells the server, then wipes everything local.
-    /// The wipe runs whatever the server answers. Without its word the session may last there until it expires.
+    /// Ends the open archive: tells the server, then wipes everything local. For the demo it is Exit Demo.
     func signOut() async {
-        guard case let .ready(session) = phase else { return }
+        guard let session else { return }
+        if session.isDemo { await exitDemo() } else if let id = session.stored.id { await signOut(id) }
+    }
+
+    /// Settings' Sign Out (Disconnect on an open server), for the archive that the question named, whichever is open by now.
+    /// The server is told, and everything local goes whatever it answers. Without its word the session may last there
+    /// until it expires.
+    func signOut(_ id: String) async {
+        guard let archive = archive(id) else { return }
+        guard let session, session.stored.id == id else { return await signOutClosed(archive) }
+        turn += 1
+        rechecking?.cancel()
         let stored = session.stored
-        // The sign-in screen shows while the server is still asked: an older answer says nothing about this session.
-        signOutUnconfirmedAt = nil
-        phase = stored.role == .anonymous
-            ? .connect
-            : .signIn(stored.server, prefilledToken: nil, reason: nil)
-        deleteStored()
+        // The next screen shows while the server is still asked: an older answer says nothing about this session.
+        signOutUnconfirmed = []
+        // From this write on no launch brings the login back, whether or not its record can be deleted.
+        update(evenUnsaved: true) {
+            $0.remove([id])
+            $0.isCleanupDue = true
+        }
+        rows[id] = nil
+        signInRow = nil
+        phase = list.ids.isEmpty && stored.role != .anonymous
+            ? .signIn(stored.server, prefilledToken: nil, reason: nil) : nothingOpen
+        retryDeletions()
         await tearDown {
             await self.stopWork()
-            if stored.cookie != nil {
-                self.signOutUnconfirmedAt = await self.logout(using: session.client) ? nil : stored.server
-            }
-            await self.wipeLocal(client: session.client)
+            if !(await self.logout(stored)) { self.signOutUnconfirmed.append(stored.server) }
+            self.retryDeletions()
+            await self.wipe(client: session.client)
         }
     }
 
-    /// The server ended the session: a 401 from any route other than sign-in, or the launch check. Runs the
-    /// sign-out wipe without the server call. A burst of 401s from parallel loads makes one transition, and a
-    /// late 401 from an older session's client is ignored.
+    /// Ends a saved login without opening it. Only its own server is asked, and only when there is a session to end.
+    private func signOutClosed(_ archive: SavedArchive) async {
+        signOutUnconfirmed = []
+        let login = leaving(archive.id)
+        update(evenUnsaved: true) { $0.remove([archive.id]) }
+        rows[archive.id] = nil
+        retryDeletions()
+        if case let .signIn(_, _, _, row) = adding, row == archive.id { cancelAdding() }
+        if session == nil, phase == .archives && list.ids.isEmpty || signInRow == archive.id {
+            turn += 1
+            signInRow = nil
+            phase = nothingOpen
+        }
+        if let login, !(await logout(login)) { signOutUnconfirmed.append(login.server) }
+    }
+
+    /// The record of a login that is about to be deleted, with the cookie its server is to end. Nil when no session is left
+    /// to end, or when the Keychain does not give it.
+    private func leaving(_ id: String) -> StoredSession? {
+        guard let record = (try? vault.load(id)) ?? nil, !isOver(record, id: id) else { return nil }
+        return record
+    }
+
+    /// Ends every saved login. One write puts them all out of use, so an app that is closed right after it brings none back;
+    /// when that write fails nobody is signed out. The servers are asked together, and a dead one holds up no other.
+    func signOutOfAll() async {
+        guard !list.ids.isEmpty else { return }
+        let logins = list.ids.compactMap(leaving)
+        let open = session
+        guard update({
+            $0.remove($0.ids)
+            $0.isCleanupDue = true
+        }) else {
+            problem = .notSignedOut
+            return
+        }
+        turn += 1
+        rechecking?.cancel()
+        rows = [:]
+        (adding, signInRow, signOutUnconfirmed) = (nil, nil, [])
+        // This is what a person does before the device goes to someone else.
+        defaults.removeObject(forKey: Keys.lastServer)
+        defaults.removeObject(forKey: Keys.lastUsername)
+        phase = .connect
+        retryDeletions()
+        await tearDown {
+            await self.stopWork()
+            let silent = await withTaskGroup(of: ServerAddress?.self) { group in
+                for login in logins { group.addTask { await self.logout(login) ? nil : login.server } }
+                var silent: Set<ServerAddress> = []
+                for await server in group { if let server { silent.insert(server) } }
+                return silent
+            }
+            // Each server once, in the order of the list.
+            self.signOutUnconfirmed = logins.map(\.server).reduce(into: []) {
+                if silent.contains($1), !$0.contains($1) { $0.append($1) }
+            }
+            self.retryDeletions()
+            await self.wipe(client: open?.client)
+        }
+    }
+
+    private func exitDemo() async {
+        turn += 1
+        let client = session?.client
+        phase = nothingOpen
+        await tearDown {
+            await self.stopWork()
+            await self.wipe(client: client)
+        }
+    }
+
+    /// The server ended the session: a 401 from any route other than sign-in, or the check. Only the open archive is
+    /// affected, and it stays in the list for a new sign-in. A burst of 401s from parallel loads makes one transition, and
+    /// a late 401 from an older opening's client is ignored.
     func sessionEnded(_ client: APIClient? = nil) async {
-        guard case let .ready(session) = phase else { return }
+        guard let session else { return }
         if let client, client !== session.client { return }
+        rechecking?.cancel()
+        connectionProblem = nil
         phase = .signIn(session.stored.server, prefilledToken: nil, reason: .ended)
-        deleteStored()
-        await tearDown { await self.wipeLocal(client: session.client) }
+        signInRow = session.stored.id
+        update(evenUnsaved: true) { $0.isCleanupDue = true }
+        if let id = session.stored.id { removeCookie(of: id) }
+        await tearDown { await self.wipe(client: session.client) }
     }
 
     // MARK: - Helpers
 
     private func makeClient(_ server: ServerAddress, cookie: String?) -> APIClient {
         APIClient(server: server, cookie: cookie, configuration: configuration, cache: cache)
+    }
+
+    /// For a probe, a try or a sign-out: it leaves nothing behind and does not touch the open archive's cache.
+    private func makePassingClient(_ server: ServerAddress, cookie: String? = nil) -> APIClient {
+        APIClient(server: server, cookie: cookie, configuration: configuration, cache: URLCache(memoryCapacity: 0, diskCapacity: 0))
+    }
+
+    /// Asks the server of a saved login to end its session. True when none is left there.
+    private func logout(_ login: StoredSession) async -> Bool {
+        guard login.cookie != nil else { return true }
+        // Not the session's own client, which the wipe ends.
+        let client = makePassingClient(login.server, cookie: login.cookie)
+        defer { client.urlSession.finishTasksAndInvalidate() }
+        return await logout(using: client)
     }
 
     /// `POST /api/logout` with a 5 s timeout. True only when the server says that the session is over: `success`, or a
@@ -492,12 +930,14 @@ final class SessionStore {
     }
 
     private func stopWork() async {
+        rechecking?.cancel()
+        PlayerFactory.stopAll()
         for step in stopSteps { await step() }
     }
 
-    /// The native form of the server's `Clear-Site-Data: "cache"`, plus everything else the session left.
-    private func wipeLocal(client: APIClient?) async {
-        deleteStored()
+    /// The native form of the server's `Clear-Site-Data: "cache"`, plus everything else the archive left. While a file stays,
+    /// the cleanup stays due, and the next opening or launch goes on with it.
+    private func wipe(client: APIClient?) async {
         // Before the client ends: a download it cancels would give its turn to one that waits.
         await stopWork()
         cache.removeAllCachedResponses()
@@ -506,29 +946,57 @@ final class SessionStore {
         for step in wipeSteps {
             await step()
         }
-        await files.clear()
+        if await files.clear() { update { $0.isCleanupDue = false } }
     }
 
-    /// This login is the current one from before it is written: if the app is closed in between, or the write fails, an old
-    /// one that is still there does not count, and a new one that is there does.
-    private func save(_ stored: StoredSession) {
-        defaults.set(stored.id, forKey: Keys.currentLogin)
-        defaults.set(true, forKey: Keys.installMarker)
+    /// Writes a change of the list. False when the settings did not take it: then nothing changed, unless the change has to
+    /// hold for this run all the same.
+    @discardableResult
+    private func update(evenUnsaved: Bool = false, _ change: (inout ArchiveList) -> Void) -> Bool {
+        var next = list
+        change(&next)
+        if next == list, ArchiveList.read(from: defaults) == .list(list) { return true }
+        let isSaved = next.write(to: defaults)
+        if !isSaved { Self.log.error("the list of archives was not saved") }
+        if isSaved || evenUnsaved { list = next }
+        return isSaved
+    }
+
+    /// Deletes the records of logins that are over. One that stays is not opened, holds up nobody and is tried again at the
+    /// next launch.
+    private func retryDeletions() {
+        let gone = list.over.filter { deleteRecord($0) }
+        if !gone.isEmpty { update { $0.over.removeAll(where: gone.contains) } }
+    }
+
+    @discardableResult
+    private func deleteRecord(_ id: String) -> Bool {
         do {
-            try vault.save(stored)
+            try vault.delete(id)
+            return true
         } catch {
-            Self.log.error("keychain write failed: \(String(describing: error), privacy: .public)")
+            Self.log.error("keychain delete failed: \(String(describing: error), privacy: .public)")
+            return false
         }
     }
 
-    /// No login is current from before the deletion: when it fails, or the app is closed before it, no launch brings the
-    /// session back, and each one tries again.
-    private func deleteStored() {
-        defaults.set("", forKey: Keys.currentLogin)
+    /// The session is over, so its cookie goes. The rest of the record stays for the row and for the next sign-in. Noted
+    /// first: when the Keychain refuses, or the app is closed before it, each launch tries again and none uses the cookie.
+    private func removeCookie(of id: String) {
+        update(evenUnsaved: true) { if !$0.dead.contains(id) { $0.dead.append(id) } }
+        if var login = rows[id]?.login {
+            login.cookie = nil
+            rows[id] = SavedArchive(id: id, record: login)
+        }
         do {
-            try vault.delete()
+            if var record = try vault.load(id), record.cookie != nil {
+                record.cookie = nil
+                rows[id] = SavedArchive(id: id, record: record)
+                try vault.save(record, as: id)
+            }
+            update { $0.dead.removeAll { $0 == id } }
         } catch {
-            Self.log.error("keychain delete failed: \(String(describing: error), privacy: .public)")
+            Self.log.error("keychain write failed: \(String(describing: error), privacy: .public)")
         }
     }
 }

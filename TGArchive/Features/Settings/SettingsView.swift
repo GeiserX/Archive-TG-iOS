@@ -13,6 +13,8 @@ struct SettingsView: View {
     /// On a wide iPad the bar's large title stands at the window's edge, far from the cards, so the form carries it.
     private var titleIsInForm: Bool { DeviceLayout.isPad && sizeClass == .regular }
     private var stored: StoredSession { session.stored }
+    private var archive: SavedArchive? { stored.id.flatMap(store.archive) }
+    private var name: String { stored.id.flatMap { ArchiveText.all(store.archives)[$0]?.name } ?? stored.server.hostAndPort }
     private var isAnonymous: Bool { stored.role == .anonymous }
     /// An open server has no sign-in to return to, so its button reads Disconnect; the demo's reads Exit Demo.
     private var signOutTitle: LocalizedStringKey {
@@ -57,6 +59,18 @@ struct SettingsView: View {
                     Text("settings.section.connection")
                 }
 
+                if !session.isDemo {
+                    SignOutNotice()
+                    Section {
+                        ArchiveRows(archives: store.archives) { archive in
+                            Task { @MainActor in await store.open(archive.id) }
+                        }
+                        AddArchiveButton { store.startAdding() }
+                    } header: {
+                        Text("archives.title")
+                    }
+                }
+
                 Section {
                     Button(action: clearCache) {
                         HStack {
@@ -88,7 +102,7 @@ struct SettingsView: View {
                 Section {
                     Button(role: .destructive) {
                         if session.isDemo {
-                            Task { @MainActor in await model.signOut(using: store) }
+                            Task { @MainActor in await model.signOut(session, using: store) }
                         } else {
                             confirmingSignOut = true
                         }
@@ -105,20 +119,9 @@ struct SettingsView: View {
                     .accessibilityIdentifier("settings.signOut")
                     // On the button, not the form: an iPad shows the question in a popover that points at the
                     // row it came from. An iPhone shows it from the bottom either way.
-                    .confirmationDialog(
-                        Text(isAnonymous ? LocalizedStringKey("settings.disconnect.confirm.title") : LocalizedStringKey("settings.signOut.confirm.title")),
-                        isPresented: $confirmingSignOut,
-                        titleVisibility: .visible
-                    ) {
-                        Button(role: .destructive) {
-                            Task { @MainActor in await model.signOut(using: store) }
-                        } label: {
-                            Text(signOutTitle)
-                        }
-                        .accessibilityIdentifier("settings.signOut.confirm")
-                    } message: {
-                        Text(isAnonymous ? LocalizedStringKey("settings.disconnect.confirm.message") : LocalizedStringKey("settings.signOut.confirm.message"))
-                    }
+                    .signOutQuestion(about: archive, name: name, isPresented: $confirmingSignOut)
+
+                    if !session.isDemo { SignOutOfAllButton() }
                 }
 
                 // Last, because the figures come late: nothing under a finger moves.
@@ -139,7 +142,7 @@ struct SettingsView: View {
         LabeledContent {
             // At accessibility sizes the value wraps under its label, so it lines up on the left.
             VStack(alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .trailing) {
-                if let name = SettingsModel.accountName(for: stored) {
+                if let name = stored.accountName {
                     Text(verbatim: name)
                 }
                 Text(SettingsModel.roleLabel(for: stored))

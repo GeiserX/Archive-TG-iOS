@@ -27,6 +27,7 @@
 "session.error.busy" = "Ya se está iniciando sesión.";
 "session.error.wrongCredentials" = "Usuario o contraseña incorrectos.";
 "session.error.invalidLink" = "Este enlace no es válido, se ha revocado o ha caducado. Pega el enlace completo o pide uno nuevo.";
+"session.error.notSaved" = "Este dispositivo no ha podido guardar el nuevo acceso, así que no se ha abierto. Inténtalo de nuevo.";
 "session.error.otherServer" = "Este enlace es de otro servidor. Toca Otro servidor y pégalo allí.";
 
 /* The error banner (ErrorBanner). */
@@ -73,7 +74,7 @@
 "signin.token.prompt" = "Enlace compartido o token";
 "signin.token.footer" = "Pega el enlace completo o solo su token.";
 "signin.submit" = "Iniciar sesión";
-"signin.footer.oneSession" = "Archive TG guarda un solo inicio de sesión en este dispositivo. Al cerrar sesión, pide a tu servidor que termine esa sesión.";
+"signin.footer.session" = "Archive TG guarda este acceso en este dispositivo hasta que cierres la sesión. Entonces pide a tu servidor que la termine.";
 "signin.notice.expired" = "Tu sesión ha caducado. Vuelve a iniciar sesión.";
 "signin.notice.localSignOut" = "Tu servidor no ha confirmado el cierre de sesión, así que tu sesión puede seguir activa allí hasta que caduque.";
 
@@ -114,11 +115,37 @@
 "settings.about" = "Acerca de";
 "settings.signOut" = "Cerrar sesión";
 "settings.language.footer" = "Archive TG usa el idioma de este dispositivo. Para elegir otro solo para esta app, abre la app Ajustes › Apps › Archive TG › Idioma. ¿No aparece Idioma? Añade antes un segundo idioma en General › Idioma y región.";
-"settings.signOut.confirm.title" = "¿Cerrar sesión en este servidor?";
+"settings.signOut.confirm.title %@" = "¿Cerrar la sesión de %@?";
 "settings.signOut.confirm.message" = "Archive TG pide a tu servidor que cierre su sesión y elimina de este dispositivo tu inicio de sesión, su caché y las copias temporales de archivos. La dirección del servidor y el usuario se quedan para rellenarlos la próxima vez. Los archivos que guardaste en otro sitio se quedan donde los guardaste.";
 "settings.disconnect" = "Desconectar";
-"settings.disconnect.confirm.title" = "¿Desconectar de este servidor?";
+"settings.disconnect.confirm.title %@" = "¿Desconectar de %@?";
 "settings.disconnect.confirm.message" = "Archive TG elimina de este dispositivo su caché y las copias temporales de archivos. La dirección del servidor se queda para rellenarla la próxima vez. Los archivos que guardaste en otro sitio se quedan donde los guardaste.";
+
+/* Los archivos de chats guardados: la lista, el cambio y el cierre de más sesiones que la abierta. */
+"archives.title" = "Tus archivos de chats";
+"archives.add" = "Añadir archivo de chats";
+"archives.switch" = "Cambiar de archivo";
+"archives.switch.open %@" = "Cambiar de archivo. Abierto ahora: %@";
+"archives.none" = "No hay ningún archivo de chats abierto. Elige uno.";
+"archives.state.open" = "Abierto";
+"archives.state.signInAgain" = "Vuelve a iniciar sesión";
+"archives.unreadable %lld" = "Archivo de chats %lld";
+"archives.unreadable.detail" = "Este dispositivo no puede leer ahora este acceso.";
+"archives.unreadable.title" = "Este archivo de chats no se puede abrir ahora";
+"archives.unreadable.message" = "Este dispositivo no ha dado a la app el acceso guardado. No se ha cerrado ninguna sesión. Inténtalo de nuevo en un momento.";
+"archives.added %@" = "Añadido: %@";
+"archives.remove" = "Quitar de tus archivos de chats";
+"archives.signOut.link.message" = "Archive TG pide a tu servidor que cierre su sesión y elimina de este dispositivo este acceso, su caché y las copias temporales de archivos. Los archivos que guardaste en otro sitio se quedan donde los guardaste.";
+"archives.signOut.row.message" = "Archive TG pide a su servidor que cierre la sesión y elimina este acceso de este dispositivo.";
+"archives.disconnect.row.message" = "Archive TG quita este archivo de chats de la lista de este dispositivo.";
+"archives.signOut.othersStay" = "Tus otros archivos de chats se quedan.";
+"archives.signOutOfAll" = "Cerrar todas las sesiones";
+"archives.signOutOfAll.title %lld" = "¿Cerrar la sesión de los %lld archivos de chats?";
+"archives.signOutOfAll.message" = "Archive TG pide a cada servidor que cierre su sesión y elimina de este dispositivo todos los accesos, la última dirección y el último usuario, la caché y las copias temporales de archivos. Los archivos que guardaste en otro sitio se quedan donde los guardaste.";
+"archives.signOutOfAll.failed.title" = "No se ha cerrado ninguna sesión";
+"archives.signOutOfAll.failed.message" = "Este dispositivo no ha podido guardar el cambio. Inténtalo de nuevo.";
+"archives.unconfirmed %@" = "Estos servidores no han confirmado el cierre de sesión, así que tus sesiones pueden seguir activas allí hasta que caduquen: %@";
+"archives.unconfirmed.one %@" = "%@ no ha confirmado el cierre de sesión, así que tu sesión puede seguir activa allí hasta que caduque.";
 
 /* About. */
 "about.title" = "Acerca de";

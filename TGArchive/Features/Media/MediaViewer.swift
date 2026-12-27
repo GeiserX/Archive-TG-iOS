@@ -169,7 +169,7 @@ private struct VideoViewer: View {
             let asset = PlayerFactory.asset(for: endpoint, client: client)
             let item = AVPlayerItem(asset: asset)
             if target.media.type == .animation {
-                let queue = AVQueuePlayer()
+                let queue = PlayerFactory.watched(AVQueuePlayer())
                 queue.isMuted = true
                 looper = AVPlayerLooper(player: queue, templateItem: item)
                 player = queue

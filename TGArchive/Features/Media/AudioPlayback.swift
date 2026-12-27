@@ -50,6 +50,11 @@ final class AudioPlayback {
         current?.pause()
     }
 
+    /// Stops whatever plays or loads, for the end of a session.
+    static func stopCurrent() {
+        current?.stop()
+    }
+
     /// The elapsed time once playback started, else the length: the archive's, or the file's own when the archive
     /// has none.
     func time(archived: Double?) -> String? {

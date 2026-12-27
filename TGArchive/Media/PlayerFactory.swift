@@ -51,7 +51,27 @@ enum PlayerFactory {
     /// A player for an item made from one of these assets.
     static func player(for item: AVPlayerItem) -> AVPlayer {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-        return AVPlayer(playerItem: item)
+        return watched(AVPlayer(playerItem: item))
+    }
+
+    private static let players = NSHashTable<AVPlayer>.weakObjects()
+
+    /// Has `stopAll` stop this player too.
+    static func watched<Player: AVPlayer>(_ player: Player) -> Player {
+        players.add(player)
+        return player
+    }
+
+    /// Stops every sound and video, and has each player let go of its file. The session store calls it when an archive is
+    /// left: a view that goes away can do it too late.
+    static func stopAll() {
+        AudioPlayback.stopCurrent()
+        for player in players.allObjects {
+            player.pause()
+            (player as? AVQueuePlayer)?.removeAllItems()
+            player.replaceCurrentItem(with: nil)
+        }
+        players.removeAllObjects()
     }
 
     /// What AVFoundation makes of a file before it plays.

@@ -4,6 +4,10 @@ import SwiftUI
 struct SignInView: View {
     let server: ServerAddress
     let reason: EndReason?
+    /// The saved archive that this sign-in is for, when it is for one.
+    let row: SavedArchive?
+    /// Set in the add flow; shows a Cancel button.
+    var onCancel: (() -> Void)?
     var onChangeServer: () -> Void
 
     @Environment(SessionStore.self) private var store
@@ -38,12 +42,15 @@ struct SignInView: View {
         }
     }
 
-    init(server: ServerAddress, prefilledToken: String?, reason: EndReason?, username: String?,
-         onChangeServer: @escaping () -> Void) {
+    init(server: ServerAddress, prefilledToken: String?, reason: EndReason?, row: SavedArchive? = nil, username: String?,
+         onCancel: (() -> Void)? = nil, onChangeServer: @escaping () -> Void) {
         self.server = server
         self.reason = reason
+        self.row = row
+        self.onCancel = onCancel
         self.onChangeServer = onChangeServer
-        _model = State(initialValue: SignInModel(prefilledToken: prefilledToken, username: username))
+        _model = State(initialValue: SignInModel(prefilledToken: prefilledToken, username: row?.login?.accountName ?? username,
+                                                 startsWithLink: row?.login?.role == .token))
     }
 
     var body: some View {
@@ -53,7 +60,13 @@ struct SignInView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .errorBanner(model.error?.message, until: model.error?.retryAt, retry: retry)
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
+                    if let onCancel {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("common.cancel", action: onCancel)
+                                .accessibilityIdentifier("signin.cancel")
+                        }
+                    }
+                    ToolbarItem(placement: onCancel == nil ? .topBarLeading : .topBarTrailing) {
                         Button(action: onChangeServer) { Text("signin.changeServer") }
                             .disabled(store.isSigningIn)
                             .accessibilityIdentifier("signin.changeServer")
@@ -137,9 +150,21 @@ struct SignInView: View {
                 Section {
                     submitButton
                 } footer: {
-                    Text("signin.footer.oneSession")
+                    Text("signin.footer.session")
                 }
             }
+
+            // A share link that is over may never work again.
+            if let row, row.login?.role == .token {
+                Section {
+                    Button("archives.remove", role: .destructive) {
+                        Task { @MainActor in await store.signOut(row.id) }
+                    }
+                    .disabled(store.isSigningIn)
+                    .accessibilityIdentifier("archives.remove")
+                }
+            }
+            if onCancel == nil { SavedArchivesSection(except: row?.id) }
         }
         .readableContentWidth()
     }
@@ -286,7 +311,7 @@ struct SignInView: View {
         case .expired: return String(localized: "signin.notice.expired")
         case .ended: return String(localized: "api.error.unauthorized")
         case nil:
-            return store.signOutUnconfirmedAt == server ? String(localized: "signin.notice.localSignOut") : nil
+            return store.signOutUnconfirmed.contains(server) ? String(localized: "signin.notice.localSignOut") : nil
         }
     }
 
