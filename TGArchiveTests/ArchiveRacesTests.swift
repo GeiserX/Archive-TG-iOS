@@ -361,6 +361,23 @@ struct ArchiveRacesTests {
         #expect(phone.vault.records["id-0"]?.cookie == nil && phone.vault.records["id-0"] != nil)
     }
 
+    @Test("R5: a login that ended does not open when its record can be read only after the launch", arguments: [true, false])
+    func endedAndReadLater(comesToFront: Bool) async throws {
+        let phone = two()
+        let store = await phone.launch()
+        phone.vault.refuse([.save], for: "id-0")
+        await store.sessionEnded()
+        await store.open("id-1")
+        let asked = home.mock.requests.count
+        phone.vault.refuse([.save, .load], for: "id-0")
+        let next = await phone.launch()
+        phone.vault.refuse([.save], for: "id-0")
+        if comesToFront { next.returnToFront() }
+        await next.open("id-0")
+        #expect(next.openName == "ben" && next.adding == .signIn(home.address, prefilledToken: nil, reason: .ended, row: "id-0"))
+        #expect(home.mock.requests.count == asked, "the dead login was sent")
+    }
+
     @Test("R1: a login that could not be read at the launch works like any other once it can", arguments: ["open", "all", "front"])
     func readLater(then what: String) async throws {
         let phone = two()
