@@ -100,6 +100,13 @@ final class APIClient: Sendable {
     /// A JSON POST. Returns the answer and the `viewer_auth` cookie it set, if any.
     func post<T: Decodable & Sendable>(_ endpoint: Endpoint, body: some Encodable & Sendable)
         async throws(APIError) -> (value: T, setCookie: HTTPCookie?) {
+        let answer: (value: Result<T, APIError>, setCookie: HTTPCookie?) = try await self.answer(to: endpoint, body: body)
+        return (try answer.value.get(), answer.setCookie)
+    }
+
+    /// The same for a login: its cookie counts also when the rest of the answer cannot be read.
+    func answer<T: Decodable & Sendable>(to endpoint: Endpoint, body: some Encodable & Sendable)
+        async throws(APIError) -> (value: Result<T, APIError>, setCookie: HTTPCookie?) {
         var request = request(for: endpoint)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         do {
@@ -109,7 +116,7 @@ final class APIClient: Sendable {
         }
         let (data, response) = try await send(request, endpoint: endpoint)
         guard isOwn(response) else { throw Self.foreign }
-        let value = try decode(T.self, from: data)
+        let value = Result { () throws(APIError) in try decode(T.self, from: data) }
         return (value, Self.sessionCookie(in: response))
     }
 

@@ -142,10 +142,13 @@ struct SignInView: View {
                     Text("signin.method")
                 }
                 .pickerStyle(.segmented)
+                .disabled(store.isSigningIn)
                 .accessibilityIdentifier("signin.method")
             }
 
+            // What is typed while a try runs would not be what it signs in with.
             credentials
+                .disabled(store.isSigningIn)
 
             if !pinsSubmit {
                 Section {

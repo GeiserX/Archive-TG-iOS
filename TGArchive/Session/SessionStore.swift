@@ -163,8 +163,13 @@ final class SessionStore {
 
     /// The last server address, to prefill the connect screen. Not before the list has said whether it is to be forgotten.
     var lastServer: String? { phase == .restoring ? nil : defaults.string(forKey: Keys.lastServer) }
-    /// The last account name on that server, to prefill the sign-in screen.
-    var lastUsername: String? { phase == .restoring ? nil : defaults.string(forKey: Keys.lastUsername) }
+    /// The last account name, to prefill the sign-in screen of its own server.
+    func lastUsername(on server: ServerAddress) -> String? {
+        phase != .restoring && isLast(server) ? defaults.string(forKey: Keys.lastUsername) : nil
+    }
+    private func isLast(_ server: ServerAddress) -> Bool {
+        defaults.string(forKey: Keys.lastServer).flatMap { ServerAddress.parse($0)?.address } == server
+    }
 
     /// The downloaded files of the session.
     @ObservationIgnored let files: FileStore
@@ -604,13 +609,12 @@ final class SessionStore {
         await teardown?.value
         if Task.isCancelled || mine != turn { throw .api(.transport(.cancelled)) }
         if !check.authRequired {
-            try await adopt(Self.anonymous(at: parsed.address), inPlaceOf: nil)
+            try await adopt(Self.anonymous(at: parsed.address, noDownload: check.noDownload), inPlaceOf: nil)
             return
         }
         if isAdding {
             adding = .signIn(parsed.address, prefilledToken: parsed.token, reason: nil, row: nil)
         } else {
-            remember(parsed.address, username: nil)
             signInRow = nil
             phase = .signIn(parsed.address, prefilledToken: parsed.token, reason: nil)
         }
@@ -618,7 +622,7 @@ final class SessionStore {
 
     /// What fills in the connect and sign-in screens. A name used on one server is never offered to another.
     private func remember(_ server: ServerAddress, username: String?) {
-        if defaults.string(forKey: Keys.lastServer).flatMap({ ServerAddress.parse($0)?.address }) != server { defaults.removeObject(forKey: Keys.lastUsername) }
+        if !isLast(server) { defaults.removeObject(forKey: Keys.lastUsername) }
         defaults.set(server.baseURL.absoluteString, forKey: Keys.lastServer)
         if let username { defaults.set(username, forKey: Keys.lastUsername) }
     }
@@ -679,14 +683,14 @@ final class SessionStore {
 
         let client = makePassingClient(server)
         defer { client.urlSession.finishTasksAndInvalidate() }
-        let response: LoginResponse
+        let answer: Result<LoginResponse, APIError>
         let cookie: HTTPCookie?
         do {
             switch credential {
             case let .password(username, password):
-                (response, cookie) = try await client.post(.login, body: LoginBody(username: username, password: password))
+                (answer, cookie) = try await client.answer(to: .login, body: LoginBody(username: username, password: password))
             case let .token(token):
-                (response, cookie) = try await client.post(.tokenLogin, body: TokenBody(token: token))
+                (answer, cookie) = try await client.answer(to: .tokenLogin, body: TokenBody(token: token))
             }
         } catch {
             // A 401 from a login route is about what the user typed, never about a session.
@@ -700,8 +704,10 @@ final class SessionStore {
         guard let cookie else {
             if mine != turn { throw .api(.transport(.cancelled)) }
             // `/api/login` on a server in anonymous mode answers 200 with a message and sets no cookie.
-            if response.message != nil {
-                try await adopt(Self.anonymous(at: server), inPlaceOf: row)
+            if case let .success(response) = answer, response.message != nil {
+                let check: AuthCheck? = try? await client.get(.authCheck)
+                if mine != turn { throw .api(.transport(.cancelled)) }
+                try await adopt(Self.anonymous(at: server, noDownload: check?.noDownload ?? response.noDownload), inPlaceOf: row)
                 return
             }
             throw .api(.decoding("no session cookie in the sign-in answer"))
@@ -709,8 +715,9 @@ final class SessionStore {
 
         let signedIn = makePassingClient(server, cookie: cookie.value)
         defer { signedIn.urlSession.finishTasksAndInvalidate() }
-        let check: AuthCheck
+        let check: AuthCheck, response: LoginResponse
         do throws(APIError) {
+            response = try answer.get()
             // The user left this try while the server signed them in.
             if mine != turn { throw .transport(.cancelled) }
             if let hold = checkHolds.error(for: server) { throw hold }
@@ -740,8 +747,9 @@ final class SessionStore {
         try await adopt(stored, inPlaceOf: row, username: typed) { _ = await self.logout(using: signedIn) }
     }
 
-    private static func anonymous(at server: ServerAddress) -> StoredSession {
-        StoredSession(server: server, cookie: nil, cookieExpires: nil, username: nil, role: .anonymous, noDownload: false)
+    /// A server that says nothing about downloads has not allowed them.
+    private static func anonymous(at server: ServerAddress, noDownload: Bool?) -> StoredSession {
+        StoredSession(server: server, cookie: nil, cookieExpires: nil, username: nil, role: .anonymous, noDownload: noDownload ?? true)
     }
 
     private func sameLogins(as record: StoredSession) -> [String] {

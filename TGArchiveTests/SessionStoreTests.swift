@@ -80,7 +80,7 @@ struct SessionStoreTests {
         let store = store()
         try await store.connect("\(server.address.baseURL.absoluteString)/#token=demo-share-link-not-a-secret")
         #expect(store.phase == .signIn(server.address, prefilledToken: "demo-share-link-not-a-secret", reason: nil))
-        #expect(store.lastServer == server.address.baseURL.absoluteString)
+        #expect(store.lastServer == nil, "nobody has signed in there yet")
         #expect(server.requests.map(\.path) == ["/api/auth/check"])
         #expect(server.requests.first?.cookie == nil)
     }

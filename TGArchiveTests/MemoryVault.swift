@@ -75,6 +75,8 @@ final class MemoryVault: SessionVault {
 }
 
 extension SessionStore {
+    /// The account name remembered for the server remembered with it.
+    var lastUsername: String? { lastServer.flatMap { ServerAddress.parse($0)?.address }.flatMap(lastUsername) }
     /// The only server that did not confirm the last sign-out.
     var signOutUnconfirmedAt: ServerAddress? { signOutUnconfirmed.count == 1 ? signOutUnconfirmed[0].server : nil }
 }

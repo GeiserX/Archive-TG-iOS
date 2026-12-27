@@ -93,6 +93,12 @@ final class HostedScreen {
         return all(in: window)
     }
 
+    /// Whether a tap in the middle of this view reaches it.
+    func takesTaps(_ view: UIView) -> Bool {
+        let middle = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+        return window.hitTest(middle, with: nil)?.isDescendant(of: view) == true
+    }
+
     func element(_ label: String) -> NSObject? { element { $0 == label } }
     func element(_ matches: (String) -> Bool) -> NSObject? { elements.first { $0.accessibilityLabel.map(matches) ?? false } }
 

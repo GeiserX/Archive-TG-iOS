@@ -560,7 +560,7 @@ struct ArchivesTests {
         #expect(store.lastUsername == "ana")
         await store.signOut()
         try await store.connect(work.url)
-        #expect(store.lastUsername == nil)
+        #expect(store.lastUsername(on: work.address) == nil)
     }
 
     // MARK: - R7, the same login again

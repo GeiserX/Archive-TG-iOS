@@ -49,7 +49,7 @@ struct RootView: View {
                             onConnected: { changingServer = false })
             } else {
                 SignInView(server: server, prefilledToken: prefilledToken, reason: reason, row: store.phaseArchive,
-                           username: store.lastUsername, onChangeServer: { changingServer = true })
+                           username: store.lastUsername(on: server), onChangeServer: { changingServer = true })
                     .id(SignInIdentity(server: server, token: prefilledToken, reason: reason, row: store.phaseArchive?.id))
             }
         case let .ready(session):

@@ -403,7 +403,77 @@ struct ArchiveRacesTests {
         }
     }
 
+    @Test("R16: a login answer that cannot be read still has its session ended")
+    func brokenLoginAnswer() async throws {
+        let store = await two().launch()
+        let new = ArchiveServer()
+        new.special { request in
+            request.path == "/api/login" ? .json("<html>", headers: ["Set-Cookie": "viewer_auth=late; Path=/"]) : nil
+        }
+        await #expect(throws: SessionError.self) { try await store.add(new, username: "cleo") }
+        #expect(new.logouts == ["viewer_auth=late"] && store.openName == "ana" && store.archives.count == 2)
+    }
+
     // MARK: - Servers and clocks
+
+    @Test("R15: the first session of an open server has the server's word about downloads too, and silence keeps them off",
+          arguments: ["true", "false", nil] as [String?], [true, false])
+    func openServerPolicy(noDownload: String?, throughLogin: Bool) async throws {
+        let open = ArchiveServer(isOpen: true), asked = Mutex(0)
+        let policy = noDownload.map { #", "no_download": \#($0)"# } ?? ""
+        open.special { request in
+            if request.path == "/api/login" { return .json(#"{"success": true, "message": "No login is needed"}"#) }
+            let isFirst = asked.withLock { $0 += 1; return $0 == 1 }
+            return isFirst && throughLogin ? .json(#"{"authenticated": false, "auth_required": true}"#)
+                : .json(#"{"authenticated": true, "auth_required": false\#(policy)}"#)
+        }
+        let store = await two().launch()
+        store.startAdding()
+        try await store.connect(open.url)
+        if throughLogin { try await store.signIn(username: "ana", password: "right") }
+        #expect(store.open?.stored.role == .anonymous && store.open?.noDownload == (noDownload != "false"))
+    }
+
+    @Test("R6: the account name of one server is not offered to a saved archive of another")
+    func nameOfAnother() async throws {
+        let phone = Phone([home.saved("ana"), work.saved("token:Hike", role: .token, expires: .distantPast, token: "Hike-1")])
+        let store = await phone.launch()
+        await store.signOut()
+        await store.open("id-1")
+        #expect(store.phase == .signIn(work.address, prefilledToken: nil, reason: .expired))
+        #expect(store.lastUsername(on: work.address) == nil && store.lastUsername(on: home.address) == "ana")
+    }
+
+    @Test("R6: nothing can be typed or pasted into the form while a sign-in runs, and Cancel works", arguments: ["Hike-1", nil] as [String?])
+    func formWhileSigningIn(token: String?) async throws {
+        let store = await two().launch()
+        let new = ArchiveServer(), gate = MockServer.Gate()
+        new.special { request in
+            guard request.method == "POST", request.path != "/api/logout" else { return nil }
+            var answer = MockServer.Response.json("{}", status: 401)
+            answer.gate = gate
+            return answer
+        }
+        store.startAdding()
+        try await store.connect(new.url)
+        let screen = try HostedScreen(SignInView(server: new.address, prefilledToken: token, reason: nil, username: "ana",
+                                                 onCancel: { store.cancelAdding() }, onChangeServer: {}).environment(store))
+        /// Every field and the choice between account and link. SwiftUI only keeps the taps from a field of several lines.
+        func isOff() -> [Bool] {
+            screen.views(UITextField.self).map { !$0.isEnabled } + screen.views(UITextView.self).map { !screen.takesTaps($0) }
+                + screen.views(UISegmentedControl.self).map { !$0.isEnabled || !$0.isUserInteractionEnabled }
+        }
+        #expect(await screen.wait { _ in isOff().count == (token == nil ? 3 : 2) && !isOff().contains(true) }, "\(isOff())")
+        let form = SessionStore.SignInForm(server: new.address, row: nil)
+        let attempt = Task {
+            if let token { try await store.signIn(token: token, from: form) } else { try await store.signIn(username: "ana", password: "x", from: form) }
+        }
+        #expect(await screen.wait { _ in store.isSigningIn && !isOff().contains(false) }, "\(isOff())")
+        #expect(screen.element(String(localized: "common.cancel"))?.accessibilityTraits.contains(.notEnabled) == false)
+        store.cancelAdding()
+        gate.open()
+        await #expect(throws: SessionError.self) { try await attempt.value }
+    }
 
     @Test("R15: a server that says nothing about downloads has not allowed them")
     func silentPolicy() async throws {
