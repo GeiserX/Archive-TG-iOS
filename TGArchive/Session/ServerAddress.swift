@@ -48,6 +48,18 @@ struct ServerAddress: Hashable, Sendable, Codable {
         return port == otherPort || port == own && otherPort == others
     }
 
+    /// Whether this URL belongs to the archive, so that its login may go there: the same scheme, host and port, under its
+    /// path. A server that sends http on to https on the same host is still the same one.
+    func holds(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), url.host(percentEncoded: false)?.lowercased() == host.lowercased() else { return false }
+        let samePlace = scheme == baseURL.scheme && (url.port ?? (isHTTPS ? 443 : 80)) == (baseURL.port ?? (isHTTPS ? 443 : 80))
+        guard samePlace || !isHTTPS && scheme == "https" else { return false }
+        // Two dots can lead out of the path again, also when they are escaped.
+        if url.path(percentEncoded: false).split(separator: "/").contains("..") { return false }
+        let prefix = baseURL.path()
+        return prefix.isEmpty || url.path() == prefix || url.path().hasPrefix(prefix + "/")
+    }
+
     /// iOS lets the app use plain http here (`NSAllowsLocalNetworking`): a name without a dot, one under `.local`,
     /// or an address in a private range. Not `.lan`, `.home.arpa` or a VPN's 100.64.0.0/10.
     var allowsPlainHTTP: Bool {

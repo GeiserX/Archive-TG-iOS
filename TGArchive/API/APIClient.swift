@@ -42,7 +42,7 @@ final class APIClient: Sendable {
         config.timeoutIntervalForRequest = 30
         config.urlCache = cache
         config.requestCachePolicy = .useProtocolCachePolicy
-        urlSession = URLSession(configuration: config)
+        urlSession = URLSession(configuration: config, delegate: RedirectRule(server: server, cookie: Self.header(cookie)), delegateQueue: nil)
     }
 
     /// The `URLSession` is only invalidated here: a view can still hold this client after its session ends,
@@ -66,11 +66,11 @@ final class APIClient: Sendable {
     /// The request for an endpoint with the session cookie attached. The media loader uses it too.
     func request(for endpoint: Endpoint) -> URLRequest {
         var request = endpoint.request(base: server.baseURL)
-        if let cookie {
-            request.setValue("\(Self.cookieName)=\(cookie)", forHTTPHeaderField: "Cookie")
-        }
+        request.setValue(Self.header(cookie), forHTTPHeaderField: "Cookie")
         return request
     }
+
+    private static func header(_ cookie: String?) -> String? { cookie.map { "\(cookieName)=\($0)" } }
 
     /// The error of a route that the server put on hold. Whoever asks again before the pause is over gets it at once,
     /// without a request: a list that opens, a search that is typed, a picture that comes back on screen.
@@ -158,5 +158,27 @@ final class APIClient: Sendable {
             throw error(for: http, body: data, from: endpoint)
         }
         return (data, http)
+    }
+}
+
+/// The login goes only to its own archive, also when the server sends a request on to another place. The system copies a
+/// `Cookie` header that the app set to every address.
+private final class RedirectRule: NSObject, URLSessionTaskDelegate {
+    private let server: ServerAddress
+    private let cookie: String?
+
+    init(server: ServerAddress, cookie: String?) {
+        self.server = server
+        self.cookie = cookie
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        let isOwn = request.url.map(server.holds) ?? false
+        // What the user typed is in the body. The redirect itself is then the answer.
+        guard isOwn || ["GET", "HEAD"].contains(request.httpMethod ?? "GET") else { return completionHandler(nil) }
+        var request = request
+        request.setValue(isOwn ? cookie : nil, forHTTPHeaderField: "Cookie")
+        completionHandler(request)
     }
 }

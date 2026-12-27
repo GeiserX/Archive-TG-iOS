@@ -17,13 +17,14 @@ struct PlayerFactoryTests {
         return APIClient(server: server, cookie: cookie, configuration: .ephemeral)
     }
 
-    @Test("The cookie carries the session for the server's host and path /, not Secure over plain http")
+    @Test("The cookie carries the session for the server's host, port and path, not Secure over plain http")
     func cookieOverHTTP() throws {
         let cookie = try #require(PlayerFactory.cookie(for: client("http://192.168.1.20:8000/archive", cookie: "abc.123")))
         #expect(cookie.name == "viewer_auth")
         #expect(cookie.value == "abc.123")
         #expect(cookie.domain == "192.168.1.20")
-        #expect(cookie.path == "/")
+        #expect(cookie.path == "/archive")
+        #expect(cookie.portList == [8000])
         #expect(!cookie.isSecure)
     }
 
