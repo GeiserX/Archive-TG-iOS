@@ -276,30 +276,26 @@ final class SessionStore {
         guard let due = list.importDue else { return }
         var next = list
         next.importDue = nil
-        // Once that login was over, what the Keychain holds does not count, whether or not it can be read.
-        if due.current == "" {
-            next.over.append(oldRecordName)
-        } else {
-            let record: StoredSession?
-            do {
-                record = try vault.load(oldRecordName)
-            } catch {
-                Self.log.error("keychain read failed: \(String(describing: error), privacy: .public)")
-                update { $0 = list }
-                return
-            }
-            if let record, record.id == due.current {
-                // One that was added while the old one could not be read is newer.
-                let isThere = list.ids.contains { id in (try? vault.load(id)).flatMap { $0 }?.isSameLogin(as: record) == true }
-                if isThere {
-                    next.over.append(oldRecordName)
-                } else {
-                    if next.ids.isEmpty { next.open = oldRecordName }
-                    next.ids.insert(oldRecordName, at: 0)
-                }
-            } else if record != nil {
+        let record: StoredSession?
+        do {
+            record = try vault.load(oldRecordName)
+        } catch {
+            Self.log.error("keychain read failed: \(String(describing: error), privacy: .public)")
+            update { $0 = list }
+            return
+        }
+        // That version noted another id, or an empty one, once the login was over.
+        if let record, record.id == due.current {
+            // One that was added while the old one could not be read is newer.
+            let isThere = list.ids.contains { id in (try? vault.load(id)).flatMap { $0 }?.isSameLogin(as: record) == true }
+            if isThere {
                 next.over.append(oldRecordName)
+            } else {
+                if next.ids.isEmpty { next.open = oldRecordName }
+                next.ids.insert(oldRecordName, at: 0)
             }
+        } else if record != nil {
+            next.over.append(oldRecordName)
         }
         if update({ $0 = next }) { defaults.removeObject(forKey: Keys.currentLogin) }
     }

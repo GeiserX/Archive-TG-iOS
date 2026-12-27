@@ -676,14 +676,15 @@ struct MediaWipeTests {
     }
 
     @Test("Leaving a session stops its photos at once, not when a slow server has answered the sign-out",
-          .timeLimit(.minutes(1)))
-    func signOutUnderLoad() async throws {
+          .timeLimit(.minutes(1)), arguments: [false, true])
+    func leaveUnderLoad(switches: Bool) async throws {
         let (server, store, loader) = try await signedIn(photo: 0.6, logout: 2)
         let loads = load(8, from: loader)
         try await waitForThree(server, asked: 8)
-        await store.signOut()
-        #expect(server.requests(to: "/api/logout").count == 1)
-        #expect(originals(of: server) == 3, "a waiting photo started during the sign-out")
+        // Another archive takes a path of its own, and signs nobody out.
+        if switches { try await store.connect(ArchiveServer(isOpen: true).url) } else { await store.signOut() }
+        #expect(server.requests(to: "/api/logout").count == (switches ? 0 : 1))
+        #expect(originals(of: server) == 3, "a waiting photo started on the way out")
         for load in loads {
             let result = await load.result
             #expect(throws: MediaFailure.failed(.transport(.cancelled))) { try result.get() }
