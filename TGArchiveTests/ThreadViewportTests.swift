@@ -163,12 +163,7 @@ struct ThreadViewportTests {
     }
 
     private func waitForScrollView(in view: UIView, size: CGSize) async throws -> UIScrollView {
-        let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(5)
-        repeat {
-            if let scroll = scrollView(in: view), scroll.bounds.size == size { return scroll }
-            try await Task.sleep(for: .milliseconds(10))
-        } while clock.now < deadline
+        _ = await poll(for: .seconds(5)) { scrollView(in: view)?.bounds.size == size }
         return try #require(scrollView(in: view).flatMap { $0.bounds.size == size ? $0 : nil },
                             "no thread scroll view reached size \(size)")
     }

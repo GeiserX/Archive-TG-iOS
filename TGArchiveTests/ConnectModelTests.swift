@@ -149,9 +149,7 @@ struct ConnectModelTests {
         let probe = Task { await model.connect(using: store) }
         while !model.isConnecting { await Task.yield() }
         #expect(!model.isSlow, "it says so at once")
-        let end = ContinuousClock.now + .seconds(10)
-        while !model.isSlow, ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(model.isSlow && model.isConnecting)
+        #expect(await poll(for: .seconds(10)) { model.isSlow } && model.isConnecting)
         gate.open()
         #expect(await probe.value)
         #expect(!model.isSlow)
@@ -164,9 +162,7 @@ struct ConnectModelTests {
 
     /// Waits for the words that the app still tries.
     private func waitUntilSlow(_ model: ConnectModel) async throws {
-        let end = ContinuousClock.now + .seconds(10)
-        while !model.isSlow, ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(model.isSlow && model.isConnecting)
+        #expect(await poll(for: .seconds(10)) { model.isSlow } && model.isConnecting)
     }
 
     @Test("On a retry the words take the place of the last error, and go when the attempt is cancelled")

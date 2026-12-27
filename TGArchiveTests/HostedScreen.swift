@@ -2,6 +2,43 @@ import SwiftUI
 import Testing
 import UIKit
 
+/// Looks until `isReady` holds, for up to `limit`. The time from one look to the next counts for a quarter of a second at
+/// most: while a stalled machine gives the main thread no time, the app cannot get ready either.
+@MainActor
+func poll(for limit: Duration, every pause: Duration = .milliseconds(10), until isReady: () -> Bool) async -> Bool {
+    var spent = Duration.zero
+    var last = ContinuousClock.now
+    while spent < limit {
+        if isReady() { return true }
+        try? await Task.sleep(for: pause)
+        let now = ContinuousClock.now
+        spent += min(now - last, .milliseconds(250))
+        last = now
+    }
+    return isReady()
+}
+
+@Suite("Waiting in tests")
+@MainActor
+struct PollTests {
+    @Test("A main thread that stands still for longer than the limit does not end the wait")
+    func stall() async {
+        var looks = 0
+        #expect(await poll(for: .seconds(1)) {
+            looks += 1
+            if looks == 2 { Thread.sleep(forTimeInterval: 1.5) }
+            return looks == 5
+        })
+    }
+
+    @Test("A wait for what never comes ends")
+    func never() async {
+        let start = ContinuousClock.now
+        #expect(await !poll(for: .milliseconds(300)) { false })
+        #expect(ContinuousClock.now - start >= .milliseconds(300))
+    }
+}
+
 /// A view in a window of its own, with its elements as VoiceOver finds them.
 @MainActor
 final class HostedScreen {
@@ -24,12 +61,7 @@ final class HostedScreen {
     /// Up to 20 seconds, for a slow machine.
     @discardableResult
     func wait(until isReady: (HostedScreen) -> Bool) async -> Bool {
-        let end = ContinuousClock.now + .seconds(20)
-        while ContinuousClock.now < end {
-            if isReady(self) { return true }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        return isReady(self)
+        await poll(for: .seconds(20)) { isReady(self) }
     }
 
     /// Until `isReady` has held at every look for `time`: something that still moves does not count.
