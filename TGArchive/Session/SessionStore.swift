@@ -258,7 +258,8 @@ final class SessionStore {
     /// Reads the saved logins and opens the one that was open. Never signs in on its own, so a launch never spends one of
     /// the user's server sessions, and asks no server but that one's.
     func restore() async {
-        let found = ArchiveList.read(from: defaults)
+        var found = ArchiveList.read(from: defaults)
+        if found == .missing, isListLost { found = .unreadable }
         wasWritten = found != .missing
         switch found {
         case let .list(saved): list = saved
@@ -282,6 +283,14 @@ final class SessionStore {
         if list.isRebuildDue { rebuild() } else { deleteUnlisted() }
         readRecords()
         await resume()
+    }
+
+    /// Whether this install had a list that is gone now. Its first write also emptied the note of the old version, and only
+    /// after that write does a record have a made-up name.
+    private var isListLost: Bool {
+        guard defaults.bool(forKey: Keys.installMarker), defaults.string(forKey: Keys.currentLogin) == "" else { return false }
+        guard let names = try? vault.names() else { return true }
+        return names.contains { $0 != oldRecordName }
     }
 
     /// The Keychain outlives the app, so the first launch of a new install releases every session a previous install left
@@ -375,11 +384,38 @@ final class SessionStore {
 
     /// The app is in front again: what this device did not give before can be there now.
     func returnToFront() {
+        readListAgain()
+        readMissingRows()
+    }
+
+    private func readMissingRows() {
         for id in list.ids where rows[id]?.login == nil {
             guard let record = (try? vault.load(id)) ?? nil else { continue }
             rows[id] = SavedArchive(id: id, record: record)
             if isOver(record, id: id) { removeCookie(of: id) }
         }
+    }
+
+    /// After a write that nobody could check, the settings can hold a newer list than the one here. It is taken over before
+    /// anything is chosen from it. An open archive that it does not name was signed out or replaced, so it ends now. False
+    /// while the settings do not give it.
+    @discardableResult
+    private func readListAgain() -> Bool {
+        guard isUnsure else { return true }
+        guard case let .list(saved) = ArchiveList.read(from: defaults) else { return false }
+        let name = openArchive.map(name)
+        (list, isUnsure) = (saved, false)
+        readMissingRows()
+        if phase == .archives { phase = nothingOpen }
+        if let session, let id = openArchive, !list.ids.contains(id) {
+            rechecking?.cancel()
+            connectionProblem = nil
+            phase = nothingOpen
+            rows[id] = nil
+            deleteRecord(id)
+            startTearDown { await self.end(session, name: name ?? "") }
+        }
+        return true
     }
 
     /// Shows the archive that was open, or the list, or the connect screen.
@@ -424,6 +460,7 @@ final class SessionStore {
     /// over the archive that is open, if there is one.
     func open(_ id: String) async {
         guard phase != .restoring else { return }
+        readListAgain()
         guard let archive = archive(id) else { return }
         if openArchive == id {
             // Its cookie can have expired since it was opened.
@@ -797,6 +834,12 @@ final class SessionStore {
     /// they are, and the next launch goes by the list that it finds.
     private func adopt(_ login: StoredSession, inPlaceOf row: String?, username: String? = nil,
                        release: () async -> Void = {}) async throws(SessionError) {
+        guard readListAgain() else {
+            await release()
+            throw .notSaved
+        }
+        // One that could not be read before can be the same login.
+        readMissingRows()
         let id = UUID().uuidString
         var record = login
         (record.id, record.added) = (id, now())
@@ -845,14 +888,17 @@ final class SessionStore {
     }
 
     /// Runs the end of a session after the one before it, so none of them ever meets a newer session.
-    private func tearDown(_ work: @escaping @MainActor () async -> Void) async {
+    private func tearDown(_ work: @escaping @MainActor () async -> Void) async { await startTearDown(work).value }
+
+    @discardableResult
+    private func startTearDown(_ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
         let last = teardown
         let task = Task {
             await last?.value
             await work()
         }
         teardown = task
-        await task.value
+        return task
     }
 
     // MARK: - Sign out and session end
@@ -867,6 +913,7 @@ final class SessionStore {
     /// The server is told, and everything local goes whatever it answers. Without its word the session may last there
     /// until it expires.
     func signOut(_ id: String) async {
+        readListAgain()
         guard let session, session.stored.id == id else {
             if let archive = archive(id) { await signOutClosed(archive) }
             return
@@ -880,11 +927,14 @@ final class SessionStore {
         signInRow = nil
         phase = list.ids.isEmpty && stored.role != .anonymous
             ? .signIn(stored.server, prefilledToken: nil, reason: nil) : nothingOpen
-        await tearDown {
-            await self.stopWork()
-            if !(await self.logout(stored)) { self.signOutUnconfirmed.append(.init(server: stored.server, name: name)) }
-            await self.wipe(client: session.client)
-        }
+        await tearDown { await self.end(session, name: name) }
+    }
+
+    /// The end of an open archive that is signed out: its work, its session on the server, and what it left here.
+    private func end(_ session: Session, name: String) async {
+        await stopWork()
+        if !(await logout(session.stored)) { signOutUnconfirmed.append(.init(server: session.stored.server, name: name)) }
+        await wipe(client: session.client)
     }
 
     /// Takes a login out of use for good: from here on no launch brings it back. For that the list has to be written or the
@@ -931,6 +981,14 @@ final class SessionStore {
     /// Ends every saved login. One write puts them all out of use, so an app that is closed right after it brings none back;
     /// when that write fails nobody is signed out. The servers are asked together, and a dead one holds up no other.
     func signOutOfAll() async {
+        guard readListAgain() else {
+            problem = .notSignedOut
+            return
+        }
+        // Also what an update or a damaged list still owes, as far as this device gives it now.
+        if list.importDue != nil { importOldLogin() }
+        if list.isRebuildDue { rebuild() }
+        readMissingRows()
         guard !list.ids.isEmpty else { return }
         let logins = list.ids.compactMap { id -> (login: StoredSession?, notice: Unconfirmed)? in
             let (login, isUnknown) = ending(id)
@@ -942,6 +1000,8 @@ final class SessionStore {
             $0.remove(ids)
             // This is what a person does before the device goes to someone else.
             ($0.isCleanupDue, $0.isForgetDue) = (true, true)
+            // And the rest of it never comes back.
+            ($0.importDue, $0.isRebuildDue) = (nil, false)
         }) == .yes else {
             problem = .notSignedOut
             return
@@ -952,7 +1012,8 @@ final class SessionStore {
         (adding, signInRow, signOutUnconfirmed) = (nil, nil, [])
         forgetIfDue()
         phase = .connect
-        for id in ids { deleteRecord(id) }
+        defaults.set("", forKey: Keys.currentLogin)
+        for id in ids + [oldRecordName] { deleteRecord(id) }
         await tearDown {
             await self.stopWork()
             let silent = await withTaskGroup(of: Int?.self) { group in
@@ -1057,12 +1118,8 @@ final class SessionStore {
     /// this run all the same.
     @discardableResult
     private func update(evenUnsaved: Bool = false, _ change: (inout ArchiveList) -> Void) -> ArchiveList.Written {
-        if isUnsure {
-            // What the settings hold can be newer than what is here, so nothing is written over it unread.
-            guard case let .list(saved) = ArchiveList.read(from: defaults) else { return .unsure }
-            (list, isUnsure) = (saved, false)
-            returnToFront()
-        }
+        // What the settings hold can be newer than what is here, so nothing is written over it unread.
+        guard readListAgain() else { return .unsure }
         var next = list
         change(&next)
         if next == list, ArchiveList.read(from: defaults) == .list(list) { return .yes }

@@ -122,14 +122,15 @@ struct ArchiveList: Codable, Equatable, Sendable {
     enum Found: Equatable {
         /// A first start, or the first one after the update.
         case missing
-        /// Something is there, so the list is not empty.
+        /// Something is there, but no list that the app can have written.
         case unreadable
         case list(ArchiveList)
     }
 
     static func read(from defaults: UserDefaults) -> Found {
         guard let value = defaults.object(forKey: key) else { return .missing }
-        guard let data = value as? Data, let list = try? JSONDecoder().decode(ArchiveList.self, from: data) else { return .unreadable }
+        guard let data = value as? Data, let list = try? JSONDecoder().decode(ArchiveList.self, from: data),
+              Set(list.ids).count == list.ids.count, list.open.map(list.ids.contains) != false else { return .unreadable }
         return .list(list)
     }
 

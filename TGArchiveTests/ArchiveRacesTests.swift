@@ -407,6 +407,90 @@ struct ArchiveRacesTests {
         }
     }
 
+    @Test("R9: Sign Out of All also ends the login of the old version whose update is still due", arguments: [true, false])
+    func allWhileUpdateIsDue(canBeRead: Bool) async throws {
+        let phone = updated(id: "one")
+        phone.vault.refuse([.load], for: oldRecordName)
+        let store = await phone.launch()
+        try await store.connect(work.url)
+        try await store.signIn(username: "ben", password: "right")
+        try await store.add(work, username: "cleo")
+        if canBeRead { phone.vault.refuse([], for: oldRecordName) }
+        await store.signOutOfAll()
+        #expect(home.sessions == (canBeRead ? [] : ["ana-saved"]))
+        phone.vault.refuse([], for: oldRecordName)
+        let next = await phone.launch()
+        #expect(next.phase == .connect && next.archives.isEmpty && phone.vault.records.isEmpty)
+    }
+
+    @Test("R9: Sign Out of All also ends the logins of a damaged list that could not be counted yet")
+    func allWhileRebuildIsDue() async throws {
+        let phone = two()
+        phone.defaults.set(Data("damaged".utf8), forKey: ArchiveList.key)
+        phone.vault.refuse([.names])
+        let store = await phone.launch()
+        try await store.connect(work.url)
+        try await store.signIn(username: "cleo", password: "right")
+        await store.signOutOfAll()
+        phone.vault.refuse([])
+        let next = await phone.launch()
+        #expect(next.phase == .connect && next.archives.isEmpty && phone.vault.records.isEmpty)
+    }
+
+    @Test("R3: after a write that nobody could check, an archive that the list no longer names does not open")
+    func openAfterUnsureSignOut() async throws {
+        let phone = two()
+        let store = await phone.launch()
+        phone.defaults.hides = [ArchiveList.key]
+        await store.signOut("id-1")
+        #expect(store.problem == .notSignedOut)
+        phone.defaults.hides = []
+        await store.open("id-1")
+        #expect(store.openName == "ana" && store.names == ["ana"] && work.mock.requests.isEmpty)
+        #expect(phone.list?.ids == ["id-0"] && phone.list?.open == "id-0")
+    }
+
+    @Test("R9: after a write that nobody could check, Sign Out of All ends the add that did reach the list")
+    func allAfterUnsureAdd() async throws {
+        let phone = two()
+        let store = await phone.launch()
+        let new = ArchiveServer()
+        store.startAdding()
+        try await store.connect(new.url)
+        phone.defaults.hides = [ArchiveList.key]
+        await #expect(throws: SessionError.notSaved) { try await store.signIn(username: "cleo", password: "right") }
+        phone.defaults.hides = []
+        await store.signOutOfAll()
+        #expect(new.sessions.isEmpty && store.phase == .connect)
+        let next = await phone.launch()
+        #expect(next.phase == .connect && next.archives.isEmpty && phone.vault.records.isEmpty)
+    }
+
+    @Test("R8: an open archive that the list no longer names closes once the list is read again")
+    func openOneNotNamed() async throws {
+        let phone = two()
+        let store = await phone.launch()
+        phone.defaults.hides = [ArchiveList.key]
+        await store.signOut("id-0")
+        #expect(store.openName == "ana" && store.problem == .notSignedOut)
+        phone.defaults.hides = []
+        store.returnToFront()
+        #expect(store.phase == .archives && store.names == ["ben"])
+        try await waitFor { home.sessions.isEmpty }
+        #expect(phone.vault.records.keys.sorted() == ["id-1"])
+    }
+
+    @Test("R7: the same login again takes the place of a row that could not be read at the launch")
+    func sameLoginReadLater() async throws {
+        let phone = two()
+        phone.vault.refuse([.load], for: "id-1")
+        let store = await phone.launch()
+        phone.vault.refuse([], for: "id-1")
+        try await store.add(work, username: "ben")
+        #expect(store.names == ["ana", "ben"] && phone.vault.records.count == 2)
+        try await waitFor { work.sessions == ["ben#1"] }
+    }
+
     @Test("R16: a login answer that cannot be read still has its session ended")
     func brokenLoginAnswer() async throws {
         let store = await two().launch()
@@ -448,6 +532,40 @@ struct ArchiveRacesTests {
         phone.vault.refuse([.load])
         await store.signOutOfAll()
         #expect(store.signOutUnconfirmed.isEmpty && home.sessions.isEmpty)
+    }
+
+    @Test("R10: a list with one name twice, or with an open one that it does not name, counts as damaged",
+          arguments: [(["id-0", "id-0", "id-1"], nil), (["id-0", "id-1"], "id-7")] as [([String], String?)])
+    func impossibleList(ids: [String], open: String?) async throws {
+        let phone = two()
+        var list = ArchiveList()
+        (list.ids, list.open) = (ids, open)
+        phone.defaults.set(try JSONEncoder().encode(list), forKey: ArchiveList.key)
+        #expect(ArchiveList.read(from: phone.defaults) == .unreadable)
+        let store = await phone.launch()
+        #expect(store.phase == .archives && store.archives.map(\.id).sorted() == ["id-0", "id-1"])
+        #expect(store.archives.allSatisfy { $0.needsSignIn(at: phone.now) })
+    }
+
+    @Test("R10: a list that this install wrote and that is gone counts as damaged", arguments: [true, false])
+    func missingList(canBeCounted: Bool) async throws {
+        let phone = updated(id: "one")
+        let store = await phone.launch()
+        try await store.add(work, username: "ben")
+        let asked = home.mock.requests.count
+        phone.defaults.removeObject(forKey: ArchiveList.key)
+        if !canBeCounted {
+            phone.vault.refuse([.names, .load])
+            #expect(await phone.launch().open == nil)
+            phone.vault.refuse([])
+        }
+        for _ in 0..<2 {
+            let next = await phone.launch()
+            #expect(next.phase == .archives && Set(next.names) == ["ana", "ben"])
+            #expect(next.archives.allSatisfy { $0.needsSignIn(at: phone.now) } && phone.vault.records.values.allSatisfy { $0.cookie == nil })
+            #expect(next.lastServer == nil)
+        }
+        #expect(home.mock.requests.count == asked)
     }
 
     // MARK: - Servers and clocks
