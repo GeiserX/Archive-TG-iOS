@@ -20,10 +20,10 @@ struct ArchiveText: Equatable {
 
     static func all(_ archives: [SavedArchive]) -> [String: ArchiveText] {
         let plain = archives.enumerated().map { Plain($1, place: $0 + 1) }
-        return Dictionary(uniqueKeysWithValues: zip(archives, plain).map { archive, text in
+        return Dictionary(zip(archives, plain).map { archive, text in
             let twins = plain.filter { $0.title == text.title && $0.detail == text.detail }
-            let extra = twins.count == 1 ? nil : (1...3).lazy.map { text.extra($0) }.enumerated().first { level, extra in
-                level == 2 || twins.count { $0.extra(level + 1) == extra } == 1
+            let extra = twins.count == 1 ? nil : (1...4).lazy.map { text.extra($0) }.enumerated().first { level, extra in
+                level == 3 || twins.count { $0.extra(level + 1) == extra } == 1
             }?.element
             let lead = text.owner ?? text.title
             let sameLead = plain.filter { ($0.owner ?? $0.title) == lead }
@@ -33,7 +33,7 @@ struct ArchiveText: Equatable {
             return (archive.id, ArchiveText(title: text.title, detail: text.detail, extra: extra,
                                             lead: lead, mark: mark == lead ? nil : mark,
                                             name: [text.title, text.detail, extra].compactMap(\.self).joined(separator: " · ")))
-        })
+        }, uniquingKeysWith: { first, _ in first })
     }
 
     private struct Plain {
@@ -45,8 +45,10 @@ struct ArchiveText: Equatable {
         let marks: [String?]
         private let path: String?
         private let added: Date?
+        private let place: Int
 
         init(_ archive: SavedArchive, place: Int) {
+            self.place = place
             guard let login = archive.login else {
                 // Its number in the list tells it from the next one.
                 title = String(localized: "archives.unreadable \(place)")
@@ -59,17 +61,18 @@ struct ArchiveText: Equatable {
             owner = login.accountName ?? login.linkLabel
             path = login.server.baseURL.path().nonBlank
             added = login.added
-            let role = SettingsModel.roleLabel(for: login), place = title + (path ?? "")
+            let role = SettingsModel.roleLabel(for: login), address = title + (path ?? "")
             let port = title == login.server.host ? nil : login.server.baseURL.port.map { ":\($0)" }
-            marks = [login.server.host, port, path, place, role, [place, role].compactMap(\.self).joined(separator: " · ")]
+            marks = [login.server.host, port, path, address, role, [address, role].compactMap(\.self).joined(separator: " · ")]
         }
 
-        /// The path, then the date it was added too, then the time.
+        /// The path, then the date it was added too, then the time, then its number in the list.
         func extra(_ level: Int) -> String? {
             let date = level > 1 ? added.map {
                 String(localized: "archives.added \($0.formatted(date: .abbreviated, time: level > 2 ? .standard : .omitted))")
             } : nil
-            return [path, date].compactMap(\.self).joined(separator: " · ").nonBlank
+            let number = level > 3 ? String(localized: "archives.unreadable \(place)") : nil
+            return [path, date, number].compactMap(\.self).joined(separator: " · ").nonBlank
         }
     }
 }

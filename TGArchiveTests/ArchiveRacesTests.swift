@@ -547,6 +547,12 @@ struct ArchiveRacesTests {
         #expect(store.archives.allSatisfy { $0.needsSignIn(at: phone.now) })
     }
 
+    @Test("R10: no list makes the words of the rows crash")
+    func repeatedRow() {
+        let archive = SavedArchive(id: "id-0", record: home.saved("ana"))
+        #expect(ArchiveText.all([archive, archive]).count == 1)
+    }
+
     @Test("R10: a list that this install wrote and that is gone counts as damaged", arguments: [true, false])
     func missingList(canBeCounted: Bool) async throws {
         let phone = updated(id: "one")

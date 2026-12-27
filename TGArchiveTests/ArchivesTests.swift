@@ -941,6 +941,7 @@ struct ArchivesTests {
             try saved("https://a.example", "ana"), try saved("https://b.example", "ana"),
             try saved("https://a.example/one", "ana"), try saved("https://a.example/two", "ana"),
             try saved("https://c.example", "token:Hike", .token), try saved("https://c.example", "token:Hike", .token, after: 5),
+            try saved("https://c.example", "token:Hike", .token, after: 5),
             try saved("https://c.example", "token:Hike", .token, after: 200_000), try saved("https://d.example", nil, .anonymous),
             try saved("https://d.example", "ana", .master), SavedArchive(id: "x", record: nil), SavedArchive(id: "y", record: nil),
         ]
@@ -949,7 +950,7 @@ struct ArchivesTests {
         #expect(Set(texts.values.map(\.lines)).count == many.count)
         #expect(Set(texts.values.map(\.short)).count == many.count, "\(texts.values.map(\.short).sorted())")
         #expect(Set(texts.values.map(\.name)).count == many.count, "\(texts.values.map(\.name).sorted())")
-        #expect(texts[many[7].id]?.short == "d.example" && texts[many[1].id]?.short.contains("b.example") == true)
+        #expect(texts[many[8].id]?.short == "d.example" && texts[many[1].id]?.short.contains("b.example") == true)
     }
 
     @Test("The button says what tells two archives with one name apart, and nothing longer", arguments: [

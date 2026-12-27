@@ -82,7 +82,9 @@ private struct ArchiveRow: View {
         }
         .onAppear { looks += 1 }
         .onChange(of: scenePhase) { looks += 1 }
-        .onReceive(NotificationCenter.default.publisher(for: .NSSystemClockDidChange).receive(on: RunLoop.main)) { _ in looks += 1 }
+        .task {
+            for await _ in NotificationCenter.default.notifications(named: .NSSystemClockDidChange).map({ _ in true }) { looks += 1 }
+        }
     }
 
     private struct Look: Equatable {
