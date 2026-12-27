@@ -4,6 +4,8 @@ import XCTest
 /// server project's generator, and each can be overridden from the environment.
 enum Demo {
     static var url: String? { env("TGARCHIVE_DEMO_URL") }
+    /// A second demo server, for the tests with several archives. It has the same logins.
+    static var otherURL: String? { env("TGARCHIVE_DEMO_URL_2") }
     static var masterUsername: String { env("TGARCHIVE_DEMO_USERNAME") ?? "admin" }
     static var masterPassword: String { env("TGARCHIVE_DEMO_PASSWORD") ?? "demo-admin-not-a-secret" }
     static let viewerUsername = "family"
@@ -17,7 +19,7 @@ enum Demo {
 }
 
 /// A UI test against the live demo server. Each test starts signed out and ends signed out, so it never leaves
-/// a server session behind (each user holds at most ten). Every test signs in once at most: sign-in and
+/// a server session behind (each user holds at most ten). Every test signs in once at most on each server: sign-in and
 /// share-link sign-in share a limit of 15 attempts per client IP in 5 minutes.
 @MainActor
 class DemoTestCase: XCTestCase {
@@ -111,10 +113,25 @@ class DemoTestCase: XCTestCase {
         return all(in: try app.snapshot()).filter { $0.hasPrefix(prefix) && seen.insert($0).inserted }
     }
 
+    /// Taps `target` until `expected` shows. Some seconds after a password sign-in, whenever it likes, iOS asks to save the
+    /// password, over the app. That question takes the tap that was meant for the app, so it is closed and the tap made again.
+    func tap(_ target: XCUIElement, until expected: XCUIElement, _ message: String,
+             file: StaticString = #filePath, line: UInt = #line) {
+        let notNow = app.buttons["Not Now"].firstMatch
+        let deadline = Date().addingTimeInterval(20)
+        repeat {
+            if notNow.exists { notNow.tap() }
+            if target.exists && target.isHittable { target.tap() }
+            if expected.waitForExistence(timeout: 3) { return }
+        } while Date() < deadline
+        XCTFail(message, file: file, line: line)
+    }
+
     // MARK: Session
 
-    /// Connects to the demo server and opens its sign-in screen.
-    func openSignIn(file: StaticString = #filePath, line: UInt = #line) {
+    /// Connects to the demo server, or to another one, and opens its sign-in screen.
+    func openSignIn(on server: String? = nil, file: StaticString = #filePath, line: UInt = #line) {
+        let demoURL = server ?? demoURL
         waitForAny([element("connect.address"), element("signin.submit")], file: file, line: line)
         if element("signin.changeServer").exists {
             element("signin.changeServer").tap()
@@ -133,8 +150,9 @@ class DemoTestCase: XCTestCase {
     }
 
     /// Signs in with a username and password and fails unless the archive opens.
-    func signIn(username: String, password: String, file: StaticString = #filePath, line: UInt = #line) {
-        openSignIn(file: file, line: line)
+    func signIn(username: String, password: String, on server: String? = nil,
+                file: StaticString = #filePath, line: UInt = #line) {
+        openSignIn(on: server, file: file, line: line)
         app.segmentedControls.buttons["Account"].tap()
         replaceText(in: app.textFields["signin.username"], with: username)
         replaceText(in: app.secureTextFields["signin.password"], with: password)
@@ -142,8 +160,8 @@ class DemoTestCase: XCTestCase {
     }
 
     /// Signs in with a share link and fails unless the archive opens.
-    func signIn(token: String, file: StaticString = #filePath, line: UInt = #line) {
-        openSignIn(file: file, line: line)
+    func signIn(token: String, on server: String? = nil, file: StaticString = #filePath, line: UInt = #line) {
+        openSignIn(on: server, file: file, line: line)
         app.segmentedControls.buttons["Share link"].tap()
         let field = app.textViews["signin.token"].exists ? app.textViews["signin.token"] : app.textFields["signin.token"]
         replaceText(in: field, with: token)
@@ -155,8 +173,12 @@ class DemoTestCase: XCTestCase {
         XCTAssertTrue(submit.isEnabled, "the sign-in button is disabled", file: file, line: line)
         submit.tap()
         let banner = element("banner.message")
-        waitForAny([tab(2), banner], file: file, line: line)
-        XCTAssertTrue(tab(2).exists, "not signed in: \(banner.exists ? banner.label : "no tabs")",
+        // In the add flow the tabs of the open archive can still be found under it.
+        let deadline = Date().addingTimeInterval(20)
+        while (submit.exists || !tab(2).exists) && !banner.exists && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        XCTAssertTrue(tab(2).exists && !submit.exists, "not signed in: \(banner.exists ? banner.label : "no tabs")",
                       file: file, line: line)
     }
 
@@ -366,24 +388,40 @@ extension XCUIApplication {
         return buttons.matching(NSPredicate(format: "label IN %@", names)).firstMatch
     }
 
-    /// Ends the session when the app opened signed in, and returns whether it did. The app is then on the
-    /// sign-in screen; a fresh launch shows the connect screen.
+    /// Ends every session that the app opened with, and returns whether it was signed in. After a single one the app is on
+    /// the sign-in screen, else on the connect screen. A fresh launch shows the connect screen. Only right after a launch.
     @discardableResult
     func signOutIfSignedIn(file: StaticString = #filePath, line: UInt = #line) -> Bool {
         let settingsTab = tabButton(2)
+        let any = descendants(matching: .any)
+        let connect = any["connect.address"].firstMatch, submit = any["signin.submit"].firstMatch
+        let rows = any.matching(identifier: "archive.row"), all = any["archives.signOutOfAll"].firstMatch
         let deadline = Date().addingTimeInterval(20)
-        let screens = [settingsTab, descendants(matching: .any)["connect.address"].firstMatch,
-                       descendants(matching: .any)["signin.submit"].firstMatch]
+        let screens = [settingsTab, connect, submit, rows.firstMatch]
         while !screens.contains(where: { $0.exists }) && Date() < deadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         }
         XCTAssertTrue(screens.contains(where: { $0.exists }), "the app shows no known screen", file: file, line: line)
-        guard settingsTab.exists else { return false }
+        guard settingsTab.exists else {
+            // The sign-in of a saved archive whose session is over. The connect screen lists it.
+            if submit.exists { any["signin.changeServer"].firstMatch.tap() }
+            guard connect.waitForExistence(timeout: 2) || rows.firstMatch.exists else { return false }
+            if all.exists {
+                signOutOfAll(file: file, line: line)
+            } else {
+                while rows.firstMatch.exists { signOut(row: rows.firstMatch, file: file, line: line) }
+            }
+            return false
+        }
         settingsTab.tap()
-        let signOut = descendants(matching: .any)["settings.signOut"].firstMatch
-        XCTAssertTrue(signOut.waitForExistence(timeout: 10), file: file, line: line)
-        for _ in 0..<8 where !signOut.isHittable {
+        let signOut = any["settings.signOut"].firstMatch
+        XCTAssertTrue(signOut.waitForExistence(timeout: 10) || rows.firstMatch.exists, file: file, line: line)
+        for _ in 0..<8 where !(signOut.exists && signOut.isHittable) {
             collectionViews.firstMatch.swipeUp()
+        }
+        if all.exists {
+            signOutOfAll(file: file, line: line)
+            return true
         }
         // The floating tab bar can cover the middle of the row: tap its leading end.
         signOut.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.4)).tap()
@@ -401,8 +439,39 @@ extension XCUIApplication {
                               file: file, line: line)
         }
         confirm.tap()
-        XCTAssertTrue(descendants(matching: .any)["signin.submit"].firstMatch.waitForExistence(timeout: 20),
-                      "sign-out did not finish", file: file, line: line)
+        XCTAssertTrue(submit.waitForExistence(timeout: 20), "sign-out did not finish", file: file, line: line)
         return true
+    }
+
+    /// Sign Out of All, on the screen that shows it, up to the connect screen.
+    func signOutOfAll(file: StaticString = #filePath, line: UInt = #line) {
+        let button = descendants(matching: .any)["archives.signOutOfAll"].firstMatch
+        for _ in 0..<8 where !(button.exists && button.isHittable) { collectionViews.firstMatch.swipeUp() }
+        button.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.4)).tap()
+        let confirm = buttons.matching(identifier: "archives.signOutOfAll.confirm").firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10), "no question before Sign Out of All", file: file, line: line)
+        confirm.tap()
+        XCTAssertTrue(descendants(matching: .any)["connect.address"].firstMatch.waitForExistence(timeout: 20),
+                      "Sign Out of All did not lead to the connect screen", file: file, line: line)
+    }
+
+    /// Signs one archive out from its row, with a swipe, and waits until the row is gone. `expecting` is what the question
+    /// has to say.
+    func signOut(row: XCUIElement, expecting text: String? = nil, file: StaticString = #filePath, line: UInt = #line) {
+        let rows = descendants(matching: .any).matching(identifier: "archive.row")
+        let count = rows.count
+        row.swipeLeft()
+        let action = buttons["archive.signOut"].firstMatch
+        XCTAssertTrue(action.waitForExistence(timeout: 5), "the swipe shows no Sign Out", file: file, line: line)
+        action.tap()
+        let confirm = buttons.matching(identifier: "settings.signOut.confirm").firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10), "no question before the sign-out", file: file, line: line)
+        if let text {
+            XCTAssertTrue(staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.exists,
+                          "the question does not name \(text)", file: file, line: line)
+        }
+        confirm.tap()
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in rows.count < count }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 20), .completed, "the row stays", file: file, line: line)
     }
 }

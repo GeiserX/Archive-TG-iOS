@@ -14,11 +14,14 @@
 #   MIN_TESTS           lowest acceptable totalTestCount (default: the device's floor in .github/workflows/ci.yml,
 #                       MIN_TESTS_IPHONE or MIN_TESTS_IPAD; 1 for ipad-13)
 #   TGARCHIVE_DEMO_URL  demo server address handed to the test run (required: without it the live and UI tests skip)
+#   TGARCHIVE_DEMO_URL_2  a second demo server, on another PORT and DATA_DIR, for the tests with several archives
+#                       (required too)
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 MINI_HOST=${MINI_HOST:?set MINI_HOST to the ssh destination of the build Mac}
 TGARCHIVE_DEMO_URL=${TGARCHIVE_DEMO_URL:?set TGARCHIVE_DEMO_URL to the demo server, as the build Mac reaches it}
+TGARCHIVE_DEMO_URL_2=${TGARCHIVE_DEMO_URL_2:?set TGARCHIVE_DEMO_URL_2 to a second demo server, as the build Mac reaches it}
 MINI_ROOT=${MINI_ROOT:-tg-archive-ios-build}
 MINI_LANE=${MINI_LANE:-$(basename "$PWD")}
 MINI_DEVICE=${MINI_DEVICE:-iphone}
@@ -43,10 +46,10 @@ fi
 LANE_DIR="$MINI_ROOT/$MINI_LANE"
 
 ssh "$MINI_HOST" "mkdir -p $(printf '%q' "$LANE_DIR/src")"
-rsync -a --delete --exclude .git --exclude build --exclude '*.xcodeproj' --exclude demo-data --exclude demo-src ./ "$MINI_HOST:$LANE_DIR/src/"
+rsync -a --delete --exclude .git --exclude build --exclude '*.xcodeproj' --exclude 'demo-data*' --exclude demo-src ./ "$MINI_HOST:$LANE_DIR/src/"
 
 # shellcheck disable=SC2029 # the arguments are quoted here on purpose and expanded by the remote shell
-ssh "$MINI_HOST" "bash -s -- $(printf '%q ' "$LANE_DIR" "$MIN_TESTS" "$TGARCHIVE_DEMO_URL" "$MINI_DEVICE" "$selection")" <<'REMOTE'
+ssh "$MINI_HOST" "bash -s -- $(printf '%q ' "$LANE_DIR" "$MIN_TESTS" "$TGARCHIVE_DEMO_URL" "$MINI_DEVICE" "$selection" "$TGARCHIVE_DEMO_URL_2")" <<'REMOTE'
 # Wrapped in a function so bash reads the whole script before running it: a command that reads stdin
 # would otherwise swallow the rest of the script.
 main() {
@@ -54,6 +57,7 @@ set -euo pipefail
 lane_dir=$(cd "$1" && pwd)
 min_tests=$2 demo_url=$3 device=$4
 read -r -a selection <<<"$5"
+demo_url_2=$6
 cd "$lane_dir/src"
 xcodegen generate --quiet
 # On a smaller iPhone the store screenshot test skips itself, and the gate fails on that.
@@ -74,7 +78,8 @@ echo "testing on $device simulator $udid, at least $min_tests tests"
 run_tests() {
     local bundle=$1
     shift
-    TEST_RUNNER_TGARCHIVE_DEMO_URL="$demo_url" TEST_RUNNER_TGARCHIVE_SCREENSHOT_DIR="$shot_dir" xcodebuild test \
+    TEST_RUNNER_TGARCHIVE_DEMO_URL="$demo_url" TEST_RUNNER_TGARCHIVE_DEMO_URL_2="$demo_url_2" \
+        TEST_RUNNER_TGARCHIVE_SCREENSHOT_DIR="$shot_dir" xcodebuild test \
         -project TGArchive.xcodeproj -scheme TGArchive \
         -destination "platform=iOS Simulator,id=$udid" "$@" \
         -derivedDataPath "$lane_dir/build/dd" -resultBundlePath "$bundle" \
