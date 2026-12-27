@@ -51,6 +51,7 @@ xcodebuild test -project TGArchive.xcodeproj -scheme TGArchive \
 
 ## Documentation
 
+- [User journeys](docs/user-journeys.md): what happened when AI agents used the app as a person would, and what is still open.
 - [Design](docs/DESIGN.md): the screens, the API routes each one uses, the session rules and the App Review plan.
 - [Agent and contributor notes](AGENTS.md): how to build, test and land a change.
 - [App Store text](docs/app-store/): the store name, subtitle, keywords and description in English and Spanish, and the App Review notes template.
