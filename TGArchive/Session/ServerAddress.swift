@@ -49,11 +49,12 @@ struct ServerAddress: Hashable, Sendable, Codable {
     }
 
     /// Whether this URL belongs to the archive, so that its login may go there: the same scheme, host and port, under its
-    /// path. A server that sends http on to https on the same host is still the same one.
+    /// path. A server that sends http on to https is still the same one, on the usual port of https or on its own.
     func holds(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased(), url.host(percentEncoded: false)?.lowercased() == host.lowercased() else { return false }
         let samePlace = scheme == baseURL.scheme && (url.port ?? (isHTTPS ? 443 : 80)) == (baseURL.port ?? (isHTTPS ? 443 : 80))
-        guard samePlace || !isHTTPS && scheme == "https" else { return false }
+        let isUpgrade = !isHTTPS && scheme == "https" && [443, baseURL.port].contains(url.port ?? 443)
+        guard samePlace || isUpgrade else { return false }
         // Two dots can lead out of the path again, also when they are escaped.
         if url.path(percentEncoded: false).split(separator: "/").contains("..") { return false }
         let prefix = baseURL.path()

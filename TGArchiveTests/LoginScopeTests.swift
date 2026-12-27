@@ -146,6 +146,41 @@ struct LoginScopeTests {
         #expect(heard.count == (target == .samePlace ? 1 : 0), "\(heard)")
     }
 
+    /// An archive at `/archive` whose answers about the login come from somewhere else.
+    private func elsewhere(_ answer: LoopbackServer.Answer) async throws -> (archive: LoopbackServer, other: LoopbackServer) {
+        let other = try await LoopbackServer { _ in answer }
+        let port = other.port
+        return (try await LoopbackServer { .redirect("http://127.0.0.1:\(port)\($0.path)") }, other)
+    }
+
+    @Test("Only the archive itself decides about the login: an answer from another address counts as none", arguments: [200, 401])
+    func answerFromElsewhere(status: Int) async throws {
+        let (archive, other) = try await elsewhere(.init(status: status, headers: ["Set-Cookie": "viewer_auth=foreign; Path=/"],
+            body: Data(#"{"success": true, "authenticated": false, "auth_required": true, "no_download": false}"#.utf8)))
+        let client = archive.client(prefix: "/archive")
+        await #expect { try await client.get(.authCheck) as AuthCheck } throws: { $0 as? APIError != .unauthorized }
+        await #expect { try await client.post(.login, body: ["a": "b"]) as (value: LoginResponse, setCookie: HTTPCookie?) } throws: {
+            $0 as? APIError != .unauthorized
+        }
+        await #expect { try await client.post(.logout, body: ["a": "b"]) as (value: LoginResponse, setCookie: HTTPCookie?) } throws: {
+            $0 as? APIError != .unauthorized
+        }
+        // A picture may come from elsewhere. A refusal there says nothing about the login.
+        if status == 401 { await #expect { try await client.data(for: .media(ref: "r", key: "1")) } throws: { $0 as? APIError != .unauthorized } }
+        #expect(other.requests.count == (status == 401 ? 4 : 3) && other.requests.allSatisfy { $0.cookie == nil })
+    }
+
+    @Test("An open archive goes on, with downloads off, while its check is answered from another address")
+    func checkFromElsewhere() async throws {
+        let (archive, other) = try await elsewhere(.init(body: Data(#"{"authenticated": false, "auth_required": true, "no_download": false}"#.utf8)))
+        let phone = Phone([StoredSession(server: archive.client(prefix: "/archive").server, cookie: "secret", cookieExpires: nil,
+                                         username: "ana", role: .viewer, noDownload: false)])
+        let store = SessionStore(vault: phone.vault, defaults: phone.defaults, configuration: .ephemeral, cache: phone.cache, files: phone.files)
+        await store.restore()
+        #expect(other.requests.count == 1 && store.openName == "ana" && store.open?.noDownload == true && store.connectionProblem != nil)
+        #expect(phone.vault.records["id-0"]?.cookie == "secret")
+    }
+
     /// Not for a path with escaped dots: the system follows the player's redirects itself.
     @Test("R17: the player sends the login to its own archive only", arguments: Target.allCases.filter { $0 != .pathWithDots })
     func player(target: Target) async throws {
@@ -160,6 +195,33 @@ struct LoginScopeTests {
         #expect(heard.allSatisfy { ($0.cookie != nil) == (target == .samePlace) }, "\(heard)")
     }
 
+    /// No test can listen on port 80, so the player is sent straight to another port with the login of an archive on the usual one.
+    @Test("R17: the player keeps the login of an archive on the usual port away from other ports", arguments: ["http", "https"])
+    func playerOnTheUsualPort(scheme: String) async throws {
+        let sound = try Data(contentsOf: voiceNoteFixture())
+        let other = try await LoopbackServer { _ in .init(headers: ["Content-Type": "audio/ogg"], body: sound) }
+        let archive = APIClient(server: try #require(ServerAddress.parse("\(scheme)://127.0.0.1/archive")).address, cookie: "secret")
+        let url = try #require(URL(string: "http://127.0.0.1:\(other.port)/archive/1.ogg"))
+        _ = await PlayerFactory.readiness(of: AVURLAsset(url: url, options: PlayerFactory.options(for: archive)))
+        #expect(!other.requests.isEmpty && other.requests.allSatisfy { $0.cookie == nil }, "\(other.requests)")
+        #expect(PlayerFactory.cookies(for: archive).map(\.portList) == (scheme == "https" ? [[443]] : [[80], [443]]))
+    }
+
+    @Test("The player keeps the login when the archive sends it from its own port to the https one", arguments: ["/archive", ""])
+    func playerOnTwoPorts(prefix: String) async throws {
+        let sound = try Data(contentsOf: voiceNoteFixture())
+        let answer = LoopbackServer.Answer(headers: ["Content-Type": "audio/ogg"], body: sound)
+        let target = try await LoopbackServer { _ in answer }, port = target.port
+        let first = try await LoopbackServer { _ in .redirect("http://127.0.0.1:\(port)\(prefix)/media/r/1.ogg") }
+        // The two ports stand for 80 and 443, which no test can listen on.
+        let client = first.client(prefix: prefix)
+        let cookies = PlayerFactory.cookies(for: client, ports: [Int(first.port), Int(port)])
+        let url = Endpoint.media(ref: "r", key: "1.ogg").url(base: client.server.baseURL)
+        _ = await PlayerFactory.readiness(of: AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: cookies]))
+        #expect(first.requests.first?.cookie == "viewer_auth=secret" && target.requests.first?.cookie == "viewer_auth=secret",
+                "\(first.requests) \(target.requests)")
+    }
+
     @Test("R17: a server that sends http on to https keeps its login; https never goes back to http", arguments: [
         ("http://a.example/tg", "https://a.example/tg/media/1", true),
         ("http://a.example:8000/tg", "https://A.example/tg/media/1", true),
@@ -170,6 +232,9 @@ struct LoginScopeTests {
         ("https://a.example", "https://a.example/anything", true),
         ("https://a.example", "https://a.example.evil.example/anything", false),
         ("https://a.example", "https://a.example:8443/anything", false),
+        ("http://a.example/tg", "https://a.example:9443/tg/media/1", false),
+        ("http://a.example:8000/tg", "https://a.example:9443/tg/media/1", false),
+        ("http://a.example:8000/tg", "https://a.example:8000/tg/media/1", true),
     ])
     func upgrade(archive: String, url: String, isOwn: Bool) throws {
         #expect(try #require(ServerAddress.parse(archive)).address.holds(try #require(URL(string: url))) == isOwn)

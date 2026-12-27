@@ -8,28 +8,40 @@ import AVFoundation
 /// never used. The server answers byte ranges, which AVFoundation needs to stream a file.
 @MainActor
 enum PlayerFactory {
-    /// The session cookie in the form AVFoundation takes, or nil for an anonymous server.
-    nonisolated static func cookie(for client: APIClient) -> HTTPCookie? {
-        let base = client.server.baseURL
-        guard let value = client.cookie, !value.isEmpty, let host = base.host(percentEncoded: false) else {
+    /// The session cookie in the form AVFoundation takes, one for each port of the archive. None for an anonymous server.
+    nonisolated static func cookies(for client: APIClient) -> [HTTPCookie] {
+        // Another service on the same host is another server. One that sends http on to https is not.
+        let isHTTPS = client.server.isHTTPS, own = client.server.baseURL.port ?? (isHTTPS ? 443 : 80)
+        return cookies(for: client, ports: isHTTPS || own == 443 ? [own] : [own, 443])
+    }
+
+    /// The system reads only the first port of a cookie, and keeps one cookie for each path. So the second port gets a
+    /// path of its own: every file that is played lies under it.
+    nonisolated static func cookies(for client: APIClient, ports: [Int]) -> [HTTPCookie] {
+        let base = client.server.baseURL.path()
+        return zip(ports, [base.nonBlank ?? "/", base + "/media"]).compactMap { cookie(for: client, port: $0, path: $1) }
+    }
+
+    nonisolated private static func cookie(for client: APIClient, port: Int, path: String) -> HTTPCookie? {
+        guard let value = client.cookie, !value.isEmpty, let host = client.server.baseURL.host(percentEncoded: false) else {
             return nil
         }
         var properties: [HTTPCookiePropertyKey: Any] = [
             .name: APIClient.cookieName,
             .value: value,
             .domain: host,
-            .path: base.path().nonBlank ?? "/",
+            .path: path,
+            .port: "\(port)",
+            .version: "1",
         ]
-        // Another service on the same host is another server.
-        if let port = base.port { (properties[.port], properties[.version]) = ("\(port)", "1") }
-        if base.scheme?.lowercased() == "https" { properties[.secure] = "TRUE" }
+        if client.server.isHTTPS { properties[.secure] = "TRUE" }
         return HTTPCookie(properties: properties)
     }
 
     /// The asset options: the session cookie, when there is one.
     nonisolated static func options(for client: APIClient) -> [String: Any] {
-        guard let cookie = cookie(for: client) else { return [:] }
-        return [AVURLAssetHTTPCookiesKey: [cookie]]
+        let cookies = cookies(for: client)
+        return cookies.isEmpty ? [:] : [AVURLAssetHTTPCookiesKey: cookies]
     }
 
     /// The file of a media route as an asset, its URL built under the server's path prefix.

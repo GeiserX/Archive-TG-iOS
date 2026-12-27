@@ -81,13 +81,19 @@ final class APIClient: Sendable {
     /// The error of a non-2xx answer. A pause it asks for holds the route. A POST is only ever sent because the user
     /// asked, and the sign-out has to go out in any case.
     func error(for response: HTTPURLResponse, body: Data, from endpoint: Endpoint) -> APIError {
+        if response.statusCode == 401, !isOwn(response) { return Self.foreign }
         let error = APIError.from(response, body: body, isSignIn: endpoint.isSignIn)
         guard endpoint.method == "GET" else { return error }
         return held.withLock { $0.add(error, for: endpoint.route) }
     }
 
+    /// Only the archive itself says whether a login lasts and what it may do. A redirect can end somewhere else.
+    private func isOwn(_ response: HTTPURLResponse) -> Bool { response.url.map(server.holds) ?? false }
+    private static let foreign = APIError.decoding("the answer came from another address")
+
     func get<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws(APIError) -> T {
-        let (data, _) = try await send(request(for: endpoint), endpoint: endpoint)
+        let (data, response) = try await send(request(for: endpoint), endpoint: endpoint)
+        guard isOwn(response) else { throw Self.foreign }
         return try decode(T.self, from: data)
     }
 
@@ -102,6 +108,7 @@ final class APIClient: Sendable {
             throw .decoding("request body did not encode")
         }
         let (data, response) = try await send(request, endpoint: endpoint)
+        guard isOwn(response) else { throw Self.foreign }
         let value = try decode(T.self, from: data)
         return (value, Self.sessionCookie(in: response))
     }

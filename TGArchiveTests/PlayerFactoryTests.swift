@@ -19,7 +19,7 @@ struct PlayerFactoryTests {
 
     @Test("The cookie carries the session for the server's host, port and path, not Secure over plain http")
     func cookieOverHTTP() throws {
-        let cookie = try #require(PlayerFactory.cookie(for: client("http://192.168.1.20:8000/archive", cookie: "abc.123")))
+        let cookie = try #require(PlayerFactory.cookies(for: client("http://192.168.1.20:8000/archive", cookie: "abc.123")).first)
         #expect(cookie.name == "viewer_auth")
         #expect(cookie.value == "abc.123")
         #expect(cookie.domain == "192.168.1.20")
@@ -30,7 +30,7 @@ struct PlayerFactoryTests {
 
     @Test("Over https the cookie is Secure")
     func cookieOverHTTPS() throws {
-        let cookie = try #require(PlayerFactory.cookie(for: client("https://archive.example.org", cookie: "v")))
+        let cookie = try #require(PlayerFactory.cookies(for: client("https://archive.example.org", cookie: "v")).first)
         #expect(cookie.domain == "archive.example.org")
         #expect(cookie.isSecure)
     }
@@ -38,7 +38,7 @@ struct PlayerFactoryTests {
     @Test("An anonymous server gets no cookie and no asset options")
     func anonymous() throws {
         let anonymous = try client("https://archive.example.org", cookie: nil)
-        #expect(PlayerFactory.cookie(for: anonymous) == nil)
+        #expect(PlayerFactory.cookies(for: anonymous).isEmpty)
         #expect(PlayerFactory.options(for: anonymous).isEmpty)
     }
 
