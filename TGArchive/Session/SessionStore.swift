@@ -396,25 +396,29 @@ final class SessionStore {
     }
 
     /// After a write that nobody could check, the settings can hold a newer list than the one here. It is taken over before
-    /// anything is chosen from it. An open archive that it does not name was signed out or replaced, so it ends now. False
-    /// while the settings do not give it.
+    /// anything is chosen from it. An archive that it does not name any more was signed out or replaced, so it ends now.
+    /// False while the settings do not give it.
     @discardableResult
     private func readListAgain() -> Bool {
         guard isUnsure else { return true }
         guard case let .list(saved) = ArchiveList.read(from: defaults) else { return false }
-        let name = openArchive.map(name)
+        // What an update or a damaged list still owes is not over.
+        let gone = saved.isRebuildDue ? [] : list.ids.filter { !saved.ids.contains($0) && ($0 != oldRecordName || saved.importDue == nil) }
+        let logins = lasting(gone), open = openArchive.map(gone.contains) == true ? session : nil
         (list, isUnsure) = (saved, false)
-        readMissingRows()
-        if phase == .archives { phase = nothingOpen }
-        if let session, let id = openArchive, !list.ids.contains(id) {
-            rechecking?.cancel()
-            connectionProblem = nil
-            phase = nothingOpen
+        forgetIfDue()
+        for id in gone {
             rows[id] = nil
             deleteRecord(id)
-            startTearDown { await self.end(session, name: name ?? "") }
         }
-        return true
+        readMissingRows()
+        if open != nil {
+            rechecking?.cancel()
+            connectionProblem = nil
+        }
+        if open != nil || phase == .archives { phase = nothingOpen }
+        if !gone.isEmpty { startTearDown { await self.end(logins, andLeave: open) } }
+        return !isUnsure
     }
 
     /// Shows the archive that was open, or the list, or the connect screen.
@@ -858,7 +862,7 @@ final class SessionStore {
         var record = login
         (record.id, record.added) = (id, now())
         let old = Set([row].compactMap(\.self) + sameLogins(as: record)).filter { archive($0) != nil }
-        let replaced = old.compactMap { ending($0).login }
+        let replaced = lasting(Array(old)).compactMap(\.login)
         do {
             try vault.save(record, as: id)
             guard try vault.load(id) == record else { throw SessionError.notSaved }
@@ -932,7 +936,7 @@ final class SessionStore {
             if let archive = archive(id) { await signOutClosed(archive) }
             return
         }
-        let stored = session.stored, name = name(of: id)
+        let stored = session.stored, logins = lasting([id])
         guard takeOut(id) else { return }
         turn += 1
         rechecking?.cancel()
@@ -941,14 +945,21 @@ final class SessionStore {
         signInRow = nil
         phase = list.ids.isEmpty && stored.role != .anonymous
             ? .signIn(stored.server, prefilledToken: nil, reason: nil) : nothingOpen
-        await tearDown { await self.end(session, name: name) }
+        await tearDown { await self.end(logins, andLeave: session) }
     }
 
-    /// The end of an open archive that is signed out: its work, its session on the server, and what it left here.
-    private func end(_ session: Session, name: String) async {
-        await stopWork()
-        if !(await logout(session.stored)) { signOutUnconfirmed.append(.init(server: session.stored.server, name: name)) }
-        await wipe(client: session.client)
+    /// Asks the servers of signed-out logins to end their sessions, all together, and names the ones that did not confirm it.
+    /// For an open archive its work stops before that, and what it left here goes after it.
+    private func end(_ logins: [Ending], andLeave open: Session? = nil) async {
+        if open != nil { await stopWork() }
+        let silent = await withTaskGroup(of: Int?.self) { group in
+            for (place, login) in logins.enumerated() { group.addTask { if let login = login.login, await self.logout(login) { nil } else { place } } }
+            var silent: [Int] = []
+            for await place in group { if let place { silent.append(place) } }
+            return silent.sorted()
+        }
+        signOutUnconfirmed += silent.map { logins[$0].notice }
+        if let open { await wipe(client: open.client) }
     }
 
     /// Takes a login out of use for good: from here on no launch brings it back. For that the list has to be written or the
@@ -970,7 +981,7 @@ final class SessionStore {
 
     /// Ends a saved login without opening it. Only its own server is asked, and only when there is a session to end.
     private func signOutClosed(_ archive: SavedArchive) async {
-        let (login, isUnknown) = ending(archive.id), name = name(of: archive.id)
+        let logins = lasting([archive.id])
         guard takeOut(archive.id) else { return }
         signOutUnconfirmed = []
         if case let .signIn(_, _, _, row) = adding, row == archive.id { cancelAdding() }
@@ -979,17 +990,35 @@ final class SessionStore {
             signInRow = nil
             phase = nothingOpen
         }
-        let isEnded = if let login { await logout(login) } else { !isUnknown }
-        if !isEnded { signOutUnconfirmed.append(.init(server: login?.server ?? archive.login?.server, name: name)) }
+        await end(logins)
     }
 
-    /// What is left on the server of a login that is about to be deleted: the record with the cookie to end, or nil when
-    /// its session is over. `isUnknown` when the Keychain does not give it, so that nobody can end a session there.
-    private func ending(_ id: String) -> (login: StoredSession?, isUnknown: Bool) {
-        let open = session?.stored.id == id ? session?.stored : nil
-        if let record = open ?? (try? vault.load(id)) ?? nil { return (isOver(record, id: id) ? nil : record, false) }
-        let row = row(id)
-        return (nil, !(row.hasEnded || row.isOpenServer || row.needsSignIn(at: now())))
+    /// A login that is about to be deleted while its session may last on the server: the record with the cookie to end, or
+    /// nil when the Keychain does not give it, so that nobody can end the session. And how a notice names it.
+    private typealias Ending = (login: StoredSession?, notice: Unconfirmed)
+
+    /// Those of these logins whose session is not over, also of ones that the list does not name yet.
+    private func lasting(_ ids: [String]) -> [Ending] {
+        let unlisted = ids.filter { !list.ids.contains($0) }
+        let texts = ArchiveText.all(archives + unlisted.map { SavedArchive(id: $0, record: (try? vault.load($0)) ?? nil) })
+        return ids.compactMap { id in
+            let row = row(id), open = session?.stored.id == id ? session?.stored : nil
+            let login = open ?? (try? vault.load(id)) ?? nil
+            let isOver = login.map { isOver($0, id: id) } ?? (row.hasEnded || row.isOpenServer || row.needsSignIn(at: now()))
+            return isOver ? nil : (login, Unconfirmed(server: (login ?? row.login)?.server, name: texts[id]?.name ?? ""))
+        }
+    }
+
+    /// The records of logins that an update or a damaged list still owes. One that this device does not name is there too.
+    private var owed: [String] {
+        if list.isRebuildDue { return ((try? vault.names()) ?? [oldRecordName]).filter { !list.ids.contains($0) } }
+        guard let due = list.importDue, due.current != "" else { return [] }
+        do {
+            guard let old = try vault.load(oldRecordName), old.id == due.current else { return [] }
+        } catch {
+            Self.log.error("keychain read failed: \(String(describing: error), privacy: .public)")
+        }
+        return [oldRecordName]
     }
 
     /// Ends every saved login. One write puts them all out of use, so an app that is closed right after it brings none back;
@@ -999,17 +1028,10 @@ final class SessionStore {
             problem = .notSignedOut
             return
         }
-        // Also what an update or a damaged list still owes, as far as this device gives it now.
-        if list.importDue != nil { importOldLogin() }
-        if list.isRebuildDue { rebuild() }
         readMissingRows()
-        guard !list.ids.isEmpty else { return }
-        let logins = list.ids.compactMap { id -> (login: StoredSession?, notice: Unconfirmed)? in
-            let (login, isUnknown) = ending(id)
-            guard login != nil || isUnknown else { return nil }
-            return (login, Unconfirmed(server: login?.server ?? row(id).login?.server, name: name(of: id)))
-        }
-        let open = session, ids = list.ids
+        let ids = list.ids + owed
+        guard !ids.isEmpty else { return }
+        let logins = lasting(ids), open = session
         guard update({
             $0.remove(ids)
             // This is what a person does before the device goes to someone else.
@@ -1023,20 +1045,15 @@ final class SessionStore {
         turn += 1
         rechecking?.cancel()
         rows = [:]
-        (adding, signInRow, signOutUnconfirmed) = (nil, nil, [])
+        // The notices of earlier sign-outs stay: those archives are not among these.
+        (adding, signInRow) = (nil, nil)
         forgetIfDue()
         phase = .connect
         defaults.set(Keys.hasList, forKey: Keys.currentLogin)
         for id in ids + [oldRecordName] { deleteRecord(id) }
         await tearDown {
             await self.stopWork()
-            let silent = await withTaskGroup(of: Int?.self) { group in
-                for (place, login) in logins.enumerated() { group.addTask { if let login = login.login, await self.logout(login) { nil } else { place } } }
-                var silent: [Int] = []
-                for await place in group { if let place { silent.append(place) } }
-                return silent.sorted()
-            }
-            self.signOutUnconfirmed = silent.map { logins[$0].notice }
+            await self.end(logins)
             await self.wipe(client: open?.client)
         }
     }
@@ -1104,9 +1121,6 @@ final class SessionStore {
             return error == .unauthorized
         }
     }
-
-    /// As its row reads now.
-    private func name(of id: String) -> String { ArchiveText.all(archives)[id]?.name ?? "" }
 
     private func stopWork() async {
         rechecking?.cancel()

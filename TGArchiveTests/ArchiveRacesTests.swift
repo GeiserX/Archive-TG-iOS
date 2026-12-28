@@ -419,20 +419,55 @@ struct ArchiveRacesTests {
         if canBeRead { phone.vault.refuse([], for: oldRecordName) }
         await store.signOutOfAll()
         #expect(home.sessions == (canBeRead ? [] : ["ana-saved"]))
+        #expect(store.signOutUnconfirmed.count == (canBeRead ? 0 : 1) && store.signOutUnconfirmed.allSatisfy { !$0.name.isEmpty })
         phone.vault.refuse([], for: oldRecordName)
         let next = await phone.launch()
         #expect(next.phase == .connect && next.archives.isEmpty && phone.vault.records.isEmpty)
     }
 
-    @Test("R9: Sign Out of All also ends the logins of a damaged list that could not be counted yet")
-    func allWhileRebuildIsDue() async throws {
+    @Test("R9: Sign Out of All says nothing of an old login that was over before the update")
+    func allWithAnOldLoginThatIsOver() async throws {
+        let phone = updated(id: "one")
+        phone.defaults.set("", forKey: "currentLogin")
+        phone.vault.refuse([.load], for: oldRecordName)
+        let store = await phone.launch()
+        try await store.connect(work.url)
+        try await store.signIn(username: "ben", password: "right")
+        try await store.add(work, username: "cleo")
+        await store.signOutOfAll()
+        #expect(store.phase == .connect && store.signOutUnconfirmed.isEmpty)
+    }
+
+    @Test("R9: a Sign Out of All that shows only later in the settings clears the last address and name then")
+    func allAfterUnsureWrite() async throws {
+        let phone = two()
+        let store = await phone.launch()
+        #expect(store.lastServer != nil && store.lastUsername != nil)
+        phone.defaults.hides = [ArchiveList.key]
+        await store.signOutOfAll()
+        #expect(store.problem == .notSignedOut && store.openName == "ana")
+        phone.defaults.hides = []
+        store.returnToFront()
+        #expect(store.phase == .connect && store.archives.isEmpty)
+        #expect(phone.defaults.string(forKey: "lastServer") == nil && phone.defaults.string(forKey: "lastUsername") == nil)
+        #expect(phone.list?.isForgetDue == false)
+        try await waitFor { home.sessions.isEmpty && work.sessions.isEmpty }
+        #expect(phone.vault.records.isEmpty)
+    }
+
+    @Test("R9: Sign Out of All also ends the logins of a damaged list that could not be counted yet, or says that it could not",
+          arguments: [true, false])
+    func allWhileRebuildIsDue(canBeCounted: Bool) async throws {
         let phone = two()
         phone.defaults.set(Data("damaged".utf8), forKey: ArchiveList.key)
         phone.vault.refuse([.names])
         let store = await phone.launch()
         try await store.connect(work.url)
         try await store.signIn(username: "cleo", password: "right")
+        if canBeCounted { phone.vault.refuse([]) }
         await store.signOutOfAll()
+        #expect(work.sessions.contains("ben-saved") == !canBeCounted && home.sessions.isEmpty == canBeCounted)
+        #expect(store.signOutUnconfirmed.isEmpty == canBeCounted && store.signOutUnconfirmed.allSatisfy { !$0.name.isEmpty })
         phone.vault.refuse([])
         let next = await phone.launch()
         #expect(next.phase == .connect && next.archives.isEmpty && phone.vault.records.isEmpty)
@@ -447,8 +482,24 @@ struct ArchiveRacesTests {
         #expect(store.problem == .notSignedOut)
         phone.defaults.hides = []
         await store.open("id-1")
-        #expect(store.openName == "ana" && store.names == ["ana"] && work.mock.requests.isEmpty)
+        #expect(store.openName == "ana" && store.names == ["ana"] && work.checks == 0)
         #expect(phone.list?.ids == ["id-0"] && phone.list?.open == "id-0")
+        try await waitFor { work.sessions.isEmpty }
+        #expect(phone.vault.records.keys.sorted() == ["id-0"] && home.logouts.isEmpty)
+    }
+
+    @Test("R8: a second try to sign out an archive that is out of the list by then ends its session, or says that it could not",
+          arguments: [true, false])
+    func secondSignOut(confirms: Bool) async throws {
+        let phone = two()
+        let store = await phone.launch()
+        if !confirms { work.special { $0.path == "/api/logout" ? .transportFailure(.timedOut) : nil } }
+        phone.defaults.hides = [ArchiveList.key]
+        await store.signOut("id-1")
+        phone.defaults.hides = []
+        await store.signOut("id-1")
+        try await waitFor { confirms ? work.sessions.isEmpty : store.signOutUnconfirmed.map(\.server) == [work.address] }
+        #expect(store.openName == "ana" && store.names == ["ana"] && store.signOutUnconfirmed.isEmpty == confirms)
     }
 
     @Test("R9: after a write that nobody could check, Sign Out of All ends the add that did reach the list")
@@ -887,7 +938,28 @@ struct ArchiveRacesTests {
         #expect(store.signOutNotice == String(localized: "archives.unconfirmed.one \(rows["id-1"]!.lines.joined(separator: " · "))"))
         await store.signOutOfAll()
         let notice = try #require(store.signOutNotice)
-        #expect(["id-0", "id-2"].allSatisfy { notice.contains(rows[$0]!.lines.joined(separator: " · ")) } && !notice.contains("ben"))
+        #expect(["id-0", "id-2"].allSatisfy { notice.contains(rows[$0]!.lines.joined(separator: " · ")) })
+        #expect(notice.contains("ben"), "the notice of the sign-out before it is gone")
+    }
+
+    @Test("R9: Sign Out of All keeps the notice of a sign-out that still runs")
+    func allDuringASignOut() async throws {
+        let gate = MockServer.Gate()
+        work.special { request in
+            guard request.path == "/api/logout" else { return nil }
+            var answer = MockServer.Response.json("{}", status: 500)
+            answer.gate = gate
+            return answer
+        }
+        let store = await Phone([home.saved("ana"), work.saved("ben"), home.saved("cleo")], open: 1).launch()
+        let one = Task { await store.signOut() }
+        try await waitFor { work.logouts.count == 1 }
+        let all = Task { await store.signOutOfAll() }
+        try await waitFor { store.phase == .connect }
+        gate.open()
+        await one.value
+        await all.value
+        #expect(store.signOutUnconfirmed.map(\.server) == [work.address] && home.sessions.isEmpty)
     }
 
     @Test("R13: a demo that is overtaken by an archive opens nothing over it and says nothing")
