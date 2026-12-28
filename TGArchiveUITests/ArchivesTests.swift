@@ -244,9 +244,12 @@ private struct Admin {
         _ = try await send("POST", "api/login", ["username": Demo.masterUsername, "password": Demo.masterPassword])
     }
 
-    /// A link to the demo's Weekend Hikers.
+    /// A link to the demo's Weekend Hikers. Every demo server gives its chats ids of its own.
     func makeLink(named label: String) async throws -> Link {
-        let answer = try await send("POST", "api/admin/tokens", ["label": label, "allowed_chat_refs": ["FBfopxF5tCZgryAo5fr-xw"]])
+        let chats = try await send("GET", "api/chats")["chats"] as? [[String: Any]]
+        let ref = try XCTUnwrap(chats?.first { $0["title"] as? String == "Weekend Hikers" }?["ref"] as? String,
+                                "the demo server has no chat Weekend Hikers")
+        let answer = try await send("POST", "api/admin/tokens", ["label": label, "allowed_chat_refs": [ref]])
         return Link(id: try XCTUnwrap(answer["id"] as? Int), token: try XCTUnwrap(answer["token"] as? String))
     }
 
