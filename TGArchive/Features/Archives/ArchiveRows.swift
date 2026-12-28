@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The saved archives as rows of a form: a tap opens one, a swipe or the row's accessibility action signs it out. Settings,
+/// The saved archives as rows of a form: a tap opens one, a swipe or VoiceOver's action signs it out. Settings,
 /// the list and the sign-in and connect screens share them.
 struct ArchiveRows: View {
     var archives: [SavedArchive]
@@ -65,13 +65,14 @@ private struct ArchiveRow: View {
         .accessibilityLabel(Text(verbatim: text.lines.joined(separator: ", ")))
         .accessibilityValue(state)
         .accessibilityAddTraits(isOpen ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction(named: Text(signOutTitle)) { asksToSignOut = true }
         .accessibilityIdentifier("archive.row")
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             // Not a destructive role: the row would leave before the question is answered.
             Button(signOutTitle) { asksToSignOut = true }
                 .tint(.red)
                 .accessibilityIdentifier("archive.signOut")
+                // The list makes a VoiceOver action of each swipe, and SwiftUI adds the same one to the row. One is enough.
+                .accessibilityHidden(true)
         }
         .signOutQuestion(about: archive, name: text.name, isPresented: $asksToSignOut)
         // The date can come while the row shows, and the clock of the device can be set, to a later or an earlier time.

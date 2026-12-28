@@ -970,6 +970,17 @@ struct ArchivesTests {
         #expect(addresses.allSatisfy { texts[$0]?.lead == "ana" })
     }
 
+    @Test("A row adds no sign-out of its own to the one that the list offers VoiceOver")
+    func oneSignOutAction() async throws {
+        let store = await two().launch()
+        let screen = try HostedScreen(Form { ArchiveRows(archives: store.archives) { _ in } }.environment(store))
+        func rows() -> [NSObject] {
+            screen.elements.filter { row in ["ana", "ben"].contains { row.accessibilityLabel?.contains("\($0) · ") == true } }
+        }
+        #expect(await screen.wait { _ in rows().count == 2 }, "\(rows())")
+        #expect(rows().allSatisfy { ($0.accessibilityCustomActions ?? []).isEmpty })
+    }
+
     @Test("A long name on the button gives way to what tells two apart, at every text size",
           arguments: [(DynamicTypeSize.large, 40), (.accessibility1, 60), (.accessibility5, 110)])
     func markIsNotCut(size: DynamicTypeSize, width: Int) throws {
