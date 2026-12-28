@@ -32,6 +32,7 @@ struct FileStore: Sendable {
         let request = client.request(for: endpoint)
         let temporary: URL
         let response: URLResponse
+        if client.hasEnded { throw .failed(.transport(.cancelled)) }
         do {
             (temporary, response) = try await client.urlSession.download(for: request)
         } catch {

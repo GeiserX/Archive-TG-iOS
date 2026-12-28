@@ -479,6 +479,18 @@ struct MediaLoaderTests {
         #expect(!FileManager.default.fileExists(atPath: root.path(percentEncoded: false)))
     }
 
+    @Test("A download asked for after its session is over sends nothing")
+    func downloadAfterTheEnd() async throws {
+        let client = APIClient(server: server.address, cookie: "files", configuration: MockServer.configuration(),
+                               cache: MockServer.cache())
+        server.respond { _ in .init(status: 200, body: Data("%PDF".utf8)) }
+        client.end()
+        await #expect(throws: MediaFailure.failed(.transport(.cancelled))) {
+            try await FileStore(root: Self.scratch()).download(ref: "ref", key: "1_document", fileName: "plan.pdf", client: client)
+        }
+        #expect(server.requests.isEmpty)
+    }
+
     @Test("A download that finishes after the sign-out puts no file in its place, and replaces none of the next session")
     @MainActor func lateDownload() async throws {
         let old = APIClient(server: server.address, cookie: "old", configuration: MockServer.configuration(), cache: MockServer.cache())
