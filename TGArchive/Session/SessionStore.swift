@@ -204,6 +204,9 @@ final class SessionStore {
     /// Each try makes its own client, so the store remembers.
     @ObservationIgnored private var signInHolds = Holds<ServerAddress>()
     @ObservationIgnored private var checkHolds = Holds<ServerAddress>()
+    /// The pauses of all other routes, for each login: every opening makes a new client.
+    @ObservationIgnored private var routeHolds: [Account: APIClient.RouteHolds] = [:]
+    private struct Account: Hashable { let server: ServerAddress, username: String? }
 
     private static let log = Logger(subsystem: "io.github.geiserx.tgarchive", category: "session")
 
@@ -567,7 +570,7 @@ final class SessionStore {
         remember(record.server, username: record.accountName)
         connectionProblem = nil
         signInRow = nil
-        let session = Session(stored: record, client: makeClient(record.server, cookie: record.cookie), isPolicyKnown: false)
+        let session = Session(stored: record, client: makeClient(record), isPolicyKnown: false)
         phase = .ready(session)
         if let hold = checkHolds.error(for: record.server) {
             connectionProblem = hold
@@ -910,7 +913,7 @@ final class SessionStore {
         await leave()
         // Its own sign-out can have come meanwhile.
         if mine == turn, list.open == id {
-            let session = Session(stored: record, client: makeClient(record.server, cookie: record.cookie), isPolicyKnown: isPolicyKnown)
+            let session = Session(stored: record, client: makeClient(record), isPolicyKnown: isPolicyKnown)
             phase = .ready(session)
             if !isPolicyKnown { verifyLater(session) }
         } else if mine == turn {
@@ -1107,8 +1110,10 @@ final class SessionStore {
 
     // MARK: - Helpers
 
-    private func makeClient(_ server: ServerAddress, cookie: String?) -> APIClient {
-        APIClient(server: server, cookie: cookie, configuration: configuration, cache: cache)
+    private func makeClient(_ login: StoredSession) -> APIClient {
+        let held = routeHolds[.init(server: login.server, username: login.username), default: .init(initialState: .init())]
+        routeHolds[.init(server: login.server, username: login.username)] = held
+        return APIClient(server: login.server, cookie: login.cookie, configuration: configuration, cache: cache, held: held)
     }
 
     /// For a probe, a try or a sign-out: it leaves nothing behind and does not touch the open archive's cache.

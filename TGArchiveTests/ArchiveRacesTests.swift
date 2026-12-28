@@ -904,6 +904,24 @@ struct ArchiveRacesTests {
         #expect(home.checks == 1 && store.openName == "ana" && store.open?.noDownload == true && store.connectionProblem != nil)
     }
 
+    @Test("R3: a pause that a server asked for on any route outlives a switch away and back, holds no other archive, and ends")
+    func routePauseAcrossSwitches() async throws {
+        let phone = two()
+        home.special { $0.path == "/api/stats" ? .json("{}", status: 503, headers: ["Retry-After": "3"]) : nil }
+        let store = await phone.launch()
+        func ask() async -> APIError? {
+            do { _ = try await store.open?.client.data(for: .stats); return nil } catch { return error as? APIError }
+        }
+        #expect(await ask()?.retryAt != nil)
+        home.special(nil)
+        await store.open("id-1")
+        #expect(await ask() == nil && work.mock.requests(to: "/api/stats").count == 1)
+        await store.open("id-0")
+        #expect(await ask()?.retryAt != nil && home.mock.requests(to: "/api/stats").count == 1, "it was asked again in its pause")
+        try await Task.sleep(for: .seconds(3.2))
+        #expect(await ask() == nil && home.mock.requests(to: "/api/stats").count == 2, "the pause does not end")
+    }
+
     @Test("R6: the account name of one server is not offered to a saved archive of another")
     func nameOfAnother() async throws {
         let phone = Phone([home.saved("ana"), work.saved("token:Hike", role: .token, expires: .distantPast, token: "Hike-1")])

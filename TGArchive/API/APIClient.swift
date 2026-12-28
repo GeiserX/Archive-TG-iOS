@@ -24,13 +24,15 @@ final class APIClient: Sendable {
     let urlSession: URLSession
     /// Set once the session store wipes this session. Later sends fail as cancelled without a request.
     private let ended = OSAllocatedUnfairLock(initialState: false)
-    /// The routes whose server asked for a pause (`Retry-After`).
-    private let held = OSAllocatedUnfairLock(initialState: Holds<String>())
+    /// The routes whose server asked for a pause (`Retry-After`). Copies share one state, so the next client of a login can go on with it.
+    typealias RouteHolds = OSAllocatedUnfairLock<Holds<String>>
+    private let held: RouteHolds
 
     private static let log = Logger(subsystem: "io.github.geiserx.tgarchive", category: "api")
 
     init(server: ServerAddress, cookie: String?, configuration: URLSessionConfiguration = .default,
-         cache: URLCache = APIClient.sharedCache) {
+         cache: URLCache = APIClient.sharedCache, held: RouteHolds = .init(initialState: .init())) {
+        self.held = held
         self.server = server
         self.cookie = cookie
         self.cache = cache
