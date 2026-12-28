@@ -981,6 +981,34 @@ struct ArchivesTests {
         #expect(rows().allSatisfy { ($0.accessibilityCustomActions ?? []).isEmpty })
     }
 
+    @Test("A long mark on the button leaves the name whole, and a short one stays whole", arguments: [
+        (DynamicTypeSize.large, 170, 78), (.large, 240, 78), (.accessibility2, 240, 130),
+    ])
+    func nameIsNotCut(size: DynamicTypeSize, width: Int, name: Int) throws {
+        /// The part of the button from `start` on, `count` points wide.
+        func part(_ lead: String, _ mark: String?, _ edge: Alignment, from start: Int, count: Int) throws -> [UInt8] {
+            let text = ArchiveText(title: "", detail: "", extra: nil, lead: lead, mark: mark, name: "")
+            let label = SwitcherLabel(text: text).frame(width: CGFloat(width), height: 80, alignment: edge).dynamicTypeSize(size)
+            let renderer = ImageRenderer(content: label)
+            renderer.scale = 1
+            let image = try #require(renderer.cgImage?.cropping(to: CGRect(x: start, y: 0, width: count, height: 80)))
+            var pixels = [UInt8](repeating: 0, count: count * 80)
+            let context = try #require(CGContext(data: &pixels, width: count, height: 80, bitsPerComponent: 8, bytesPerRow: count,
+                                                 space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            context.setFillColor(gray: 1, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: count, height: 80))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: count, height: 80))
+            return pixels
+        }
+        let alone = try part("Hike photos", nil, .leading, from: 0, count: name)
+        #expect(Set(alone).count > 1, "something is drawn")
+        for mark in ["Added Dec 28, 2026 at 12:33:09 PM", "Añadido: 28 dic 2026, 13:01:22"] {
+            #expect(try part("Hike photos", mark, .leading, from: 0, count: name) == alone, "the name is cut for \(mark)")
+        }
+        let end = width - 60
+        #expect(try part("Hike photos of the summer", ":28712", .trailing, from: end, count: 60) == part("", ":28712", .trailing, from: end, count: 60))
+    }
+
     @Test("A long name on the button gives way to what tells two apart, at every text size",
           arguments: [(DynamicTypeSize.large, 40), (.accessibility1, 60), (.accessibility5, 110)])
     func markIsNotCut(size: DynamicTypeSize, width: Int) throws {

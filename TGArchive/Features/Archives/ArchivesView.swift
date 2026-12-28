@@ -100,25 +100,40 @@ struct ArchiveSwitcher: View {
     }
 }
 
-/// The words on that button. Where the room ends, the name gives way and not what tells two with one name apart.
+/// The words on that button. What tells two with one name apart stays whole while the name keeps room to be read. A longer
+/// one is cut, and left out where little of it would show: the list has it in full.
 struct SwitcherLabel: View {
     let text: ArchiveText
+    /// The least that a cut name or a cut mark can be read in.
+    private let least: CGFloat = 60
 
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            // The ideal width is what decides: the least for the part that may be cut, and all of the other one.
+            row(mark: text.mark, leadIdeal: least, markIdeal: nil)
+            row(mark: text.mark, leadIdeal: nil, markIdeal: least)
+            row(mark: nil, leadIdeal: nil, markIdeal: nil)
+        }
+        .lineLimit(1)
+        .font(.subheadline.weight(.semibold))
+    }
+
+    private func row(mark: String?, leadIdeal: CGFloat?, markIdeal: CGFloat?) -> some View {
         HStack(spacing: 4) {
             Text(verbatim: text.lead)
                 .truncationMode(.middle)
-            if let mark = text.mark {
+                .frame(idealWidth: leadIdeal)
+                .layoutPriority(markIdeal == nil ? 0 : 1)
+            if let mark {
                 Text(verbatim: mark)
                     .truncationMode(.middle)
-                    .layoutPriority(1)
+                    .frame(idealWidth: markIdeal)
+                    .layoutPriority(markIdeal == nil ? 1 : 0)
             }
             Image(systemName: "chevron.up.chevron.down")
                 .imageScale(.small)
                 .layoutPriority(2)
         }
-        .lineLimit(1)
-        .font(.subheadline.weight(.semibold))
     }
 }
 
