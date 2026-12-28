@@ -792,10 +792,16 @@ final class SessionStore {
             if mine != turn { throw .api(.transport(.cancelled)) }
             // `/api/login` on a server in anonymous mode answers 200 with a message and sets no cookie.
             if case let .success(response) = answer, response.message != nil {
-                var check: AuthCheck?
-                do { check = try await client.get(.authCheck) } catch { _ = checkHolds.add(error, for: server) }
+                var check: AuthCheck?, needsLogin = false
+                do {
+                    check = try await client.get(.authCheck)
+                    needsLogin = check?.authRequired == true
+                } catch {
+                    needsLogin = error == .unauthorized
+                    _ = checkHolds.add(error, for: server)
+                }
                 if mine != turn { throw .api(.transport(.cancelled)) }
-                if check?.authRequired != true {
+                if !needsLogin {
                     let noDownload = check?.noDownload ?? response.noDownload
                     try await adopt(Self.anonymous(at: server, noDownload: noDownload), inPlaceOf: row,
                                     isPolicyKnown: check != nil || noDownload != nil)

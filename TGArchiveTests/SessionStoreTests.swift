@@ -260,30 +260,31 @@ struct SessionStoreTests {
         #expect(server.requests(to: "/api/login").count == 1)
     }
 
-    /// Asks for a login at first. The login answers with a message and no cookie, and `isOpen` is what the check says after it.
-    private func withoutCookie(isOpen: Bool) -> MockServer {
+    /// Asks for a login at first. The login answers with a message and no cookie, and `check` is what the check says after it.
+    private func withoutCookie(then check: MockServer.Response) -> MockServer {
         let hasLogin = MockServer.Gate()
         return MockServer { request in
             if request.path == "/api/login" {
                 hasLogin.open()
                 return .json(#"{"success": true, "message": "Anonymous viewer access is enabled"}"#)
             }
-            return .json(#"{"authenticated": false, "auth_required": \#(!(hasLogin.isOpen && isOpen))}"#)
+            return hasLogin.isOpen ? check : .json(#"{"authenticated": false, "auth_required": true}"#)
         }
     }
 
     @Test("A login answer with a message and no cookie means anonymous mode")
     func loginOnAnonymousServer() async throws {
-        let server = withoutCookie(isOpen: true)
+        let server = withoutCookie(then: .json(#"{"authenticated": false, "auth_required": false}"#))
         let store = store()
         try await store.connect(server.address.baseURL.absoluteString)
         try await store.signIn(username: "a", password: "b")
         #expect(try readySession(store).stored.role == .anonymous)
     }
 
-    @Test("A login answer without a cookie from a server that still asks for a login fails and saves nothing")
-    func loginWithoutCookie() async throws {
-        let server = withoutCookie(isOpen: false)
+    @Test("A login answer without a cookie from a server that still asks for a login fails and saves nothing",
+          arguments: [MockServer.Response.json(#"{"authenticated": false, "auth_required": true}"#), .json("{}", status: 401)])
+    func loginWithoutCookie(check: MockServer.Response) async throws {
+        let server = withoutCookie(then: check)
         let store = store()
         try await store.connect(server.address.baseURL.absoluteString)
         await #expect(throws: SessionError.api(.decoding("no session cookie in the sign-in answer"))) {
