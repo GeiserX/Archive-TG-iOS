@@ -339,7 +339,7 @@ final class SessionStore {
             }
         }
         // Over for good from here on, also for a launch that finds no list.
-        if update(evenUnsaved: true, { $0 = next }) == .yes { defaults.set(Keys.hasList, forKey: Keys.currentLogin) }
+        update(evenUnsaved: true) { $0 = next }
     }
 
     /// The records that the list does not name, whatever step they are left from.
@@ -1064,7 +1064,6 @@ final class SessionStore {
         (adding, signInRow) = (nil, nil)
         forgetIfDue()
         phase = .connect
-        defaults.set(Keys.hasList, forKey: Keys.currentLogin)
         for id in ids + [oldRecordName] { deleteRecord(id) }
         await tearDown {
             await self.stopWork()
@@ -1168,6 +1167,7 @@ final class SessionStore {
         if next == list, ArchiveList.read(from: defaults) == .list(list) { return .yes }
         let written = next.write(to: defaults, hadList: wasWritten)
         if written == .no { Self.log.error("the list of archives was not saved") } else { wasWritten = true }
+        if written == .yes { defaults.set(Keys.hasList, forKey: Keys.currentLogin) }
         isUnsure = written == .unsure
         if written == .yes || evenUnsaved { list = next }
         return written

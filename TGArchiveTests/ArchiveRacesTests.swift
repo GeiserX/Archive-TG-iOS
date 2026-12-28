@@ -627,6 +627,22 @@ struct ArchiveRacesTests {
         #expect(home.mock.requests.count == asked)
     }
 
+    @Test("R10: a list that is gone while the update is still due counts as damaged too, so what was added since stays")
+    func missingListWhileUpdateIsDue() async throws {
+        let phone = updated(id: "one")
+        phone.vault.refuse([.load], for: oldRecordName)
+        let store = await phone.launch()
+        try await store.connect(work.url)
+        try await store.signIn(username: "ben", password: "right")
+        phone.defaults.removeObject(forKey: ArchiveList.key)
+        phone.vault.refuse([], for: oldRecordName)
+        for _ in 0..<2 {
+            let next = await phone.launch()
+            #expect(next.phase == .archives && Set(next.names) == ["ana", "ben"])
+            #expect(next.archives.allSatisfy { $0.needsSignIn(at: phone.now) })
+        }
+    }
+
     @Test("R3: files of one archive that cannot be deleted are never given out for another, and go as soon as they can")
     func filesThatStay() async throws {
         let phone = two()
