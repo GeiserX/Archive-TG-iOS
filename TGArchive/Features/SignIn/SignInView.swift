@@ -122,6 +122,8 @@ struct SignInView: View {
                         .accessibilityIdentifier("signin.notice")
                 }
             }
+            // A row below can be signed out from here.
+            if onCancel == nil, !isAfterItsSignOut { SignOutNotice() }
 
             Section {
                 LabeledContent {
@@ -315,9 +317,12 @@ struct SignInView: View {
         case .expired: return String(localized: "signin.notice.expired")
         case .ended: return String(localized: "api.error.unauthorized")
         case nil:
-            return store.signOutUnconfirmed.contains(where: { $0.server == server }) ? String(localized: "signin.notice.localSignOut") : nil
+            return isAfterItsSignOut ? String(localized: "signin.notice.localSignOut") : nil
         }
     }
+
+    /// This server did not confirm the last sign-out, and the screen has no other reason to show.
+    private var isAfterItsSignOut: Bool { reason == nil && store.signOutUnconfirmed.contains { $0.server == server } }
 
     private var retry: (() async -> Void)? {
         // Locked out, it counts down until the server takes another try.

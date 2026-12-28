@@ -796,6 +796,19 @@ struct ArchiveRacesTests {
         #expect(new.checks == 2, "it was asked again in its pause")
     }
 
+    @Test("R8: the sign-in screen of an ended archive also names one that did not confirm its sign-out from there")
+    func noticeOnTheSignIn() async throws {
+        work.special { $0.path == "/api/logout" ? .transportFailure(.timedOut) : nil }
+        let store = Phone([home.saved("ana", expires: .distantPast), work.saved("ben")]).store()
+        let screen = try HostedScreen(RootView(store: store))
+        let reason = String(localized: "signin.notice.expired")
+        #expect(await screen.wait { $0.element { $0.contains(reason) } != nil })
+        await store.signOut("id-1")
+        let notice = try #require(store.signOutNotice)
+        #expect(await screen.wait { $0.element { $0.contains(notice) } != nil })
+        #expect(screen.element { $0.contains(reason) } != nil)
+    }
+
     @Test("R5: a tap on the open archive whose cookie has expired leads to its sign-in")
     func openOneExpired() async throws {
         let phone = Phone([home.saved("ana", expires: Date().addingTimeInterval(86_400)), work.saved("ben")])
