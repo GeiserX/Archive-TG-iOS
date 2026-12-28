@@ -718,6 +718,33 @@ struct ArchiveRacesTests {
         }
     }
 
+    @Test("R3: a pause that an open server asks for behind the sign-in screen holds for the next look at it")
+    func pauseBehindTheSignIn() async throws {
+        let (phone, open) = try await closedServer(then: .json("{}", status: 503, headers: ["Retry-After": "60"]))
+        let store = phone.store(), asked = open.checks
+        await store.restore()
+        try await waitFor { open.checks == asked + 1 }
+        try await Task.sleep(for: .milliseconds(300))
+        await #expect(throws: SessionError.self) { try await store.connect(open.url) }
+        #expect(open.checks == asked + 1, "it was asked again in its pause")
+    }
+
+    @Test("R3: a pause that a server asks for after a login without a cookie holds for the next look at it")
+    func pauseAfterAnonymousLogin() async throws {
+        let new = ArchiveServer(), checks = Mutex(0)
+        new.special { request in
+            if request.path == "/api/login" { return .json(#"{"success": true, "message": "No login is needed"}"#) }
+            let isFirst = checks.withLock { $0 += 1; return $0 == 1 }
+            return isFirst ? .json(#"{"authenticated": false, "auth_required": true}"#)
+                : .json("{}", status: 503, headers: ["Retry-After": "60"])
+        }
+        let store = await two().launch()
+        try await store.add(new, username: "cleo")
+        #expect(store.open?.stored.role == .anonymous && store.open?.noDownload == true && new.checks == 2)
+        await #expect(throws: SessionError.self) { try await store.connect(new.url) }
+        #expect(new.checks == 2, "it was asked again in its pause")
+    }
+
     @Test("R5: a tap on the open archive whose cookie has expired leads to its sign-in")
     func openOneExpired() async throws {
         let phone = Phone([home.saved("ana", expires: Date().addingTimeInterval(86_400)), work.saved("ben")])

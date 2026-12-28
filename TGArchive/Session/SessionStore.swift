@@ -523,8 +523,14 @@ final class SessionStore {
         Task {
             let probe = makePassingClient(server)
             defer { probe.urlSession.finishTasksAndInvalidate() }
-            guard let check: AuthCheck = try? await probe.get(.authCheck), !check.authRequired,
-                  mine == turn, !isSigningIn, signInArchive?.id == archive.id,
+            let check: AuthCheck
+            do throws(APIError) {
+                check = try await probe.get(.authCheck)
+            } catch {
+                _ = checkHolds.add(error, for: server)
+                return
+            }
+            guard !check.authRequired, mine == turn, !isSigningIn, signInArchive?.id == archive.id,
                   update({ $0.dead.removeAll { $0 == archive.id } }) == .yes else { return }
             adding = nil
             await open(archive.id)
@@ -780,7 +786,8 @@ final class SessionStore {
             if mine != turn { throw .api(.transport(.cancelled)) }
             // `/api/login` on a server in anonymous mode answers 200 with a message and sets no cookie.
             if case let .success(response) = answer, response.message != nil {
-                let check: AuthCheck? = try? await client.get(.authCheck)
+                var check: AuthCheck?
+                do { check = try await client.get(.authCheck) } catch { _ = checkHolds.add(error, for: server) }
                 if mine != turn { throw .api(.transport(.cancelled)) }
                 try await adopt(Self.anonymous(at: server, noDownload: check?.noDownload ?? response.noDownload), inPlaceOf: row)
                 return

@@ -93,13 +93,13 @@ final class APIClient: Sendable {
     /// The error of a non-2xx answer. A pause it asks for holds the route. A POST is only ever sent because the user
     /// asked, and the sign-out has to go out in any case.
     func error(for response: HTTPURLResponse, body: Data, from endpoint: Endpoint) -> APIError {
-        if response.statusCode == 401, !isOwn(response) { return Self.foreign }
         let error = APIError.from(response, body: body, isSignIn: endpoint.isSignIn)
+        if !isOwn(response), response.statusCode == 401 || error.retryAt != nil { return Self.foreign }
         guard endpoint.method == "GET" else { return error }
         return held.withLock { $0.add(error, for: endpoint.route) }
     }
 
-    /// Only the archive itself says whether a login lasts and what it may do. A redirect can end somewhere else.
+    /// Only the archive itself says whether a login lasts, what it may do and how long to wait. A redirect can end somewhere else.
     private func isOwn(_ response: HTTPURLResponse) -> Bool { response.url.map(server.holds) ?? false }
     private static let foreign = APIError.decoding("the answer came from another address")
 

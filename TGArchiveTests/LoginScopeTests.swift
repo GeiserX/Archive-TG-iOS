@@ -170,6 +170,16 @@ struct LoginScopeTests {
         #expect(other.requests.count == (status == 401 ? 4 : 3) && other.requests.allSatisfy { $0.cookie == nil })
     }
 
+    @Test("An error from another address sets no pause for the archive")
+    func pauseFromElsewhere() async throws {
+        let (archive, other) = try await elsewhere(.init(status: 503, headers: ["Retry-After": "60"]))
+        let client = archive.client(prefix: "/archive")
+        for _ in 0..<2 {
+            await #expect { try await client.get(.authCheck) as AuthCheck } throws: { ($0 as? APIError)?.retryAt == nil }
+        }
+        #expect(client.hold(on: .authCheck) == nil && other.requests.count == 2)
+    }
+
     @Test("An open archive goes on, with downloads off, while its check is answered from another address")
     func checkFromElsewhere() async throws {
         let (archive, other) = try await elsewhere(.init(body: Data(#"{"authenticated": false, "auth_required": true, "no_download": false}"#.utf8)))
