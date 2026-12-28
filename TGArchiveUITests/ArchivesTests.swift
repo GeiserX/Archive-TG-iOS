@@ -95,6 +95,11 @@ final class ArchivesTests: DemoTestCase {
         XCTAssertTrue(switcher.waitForExistence(timeout: 10), "no switcher with two archives")
         XCTAssertTrue(switcher.label.contains(Demo.viewerUsername), switcher.label)
         tap(switcher, until: row(otherHost), "the switcher does not open")
+        element("archives.switch.cancel").tap()
+        XCTAssertTrue(element("archives.switch.cancel").waitForNonExistence(timeout: 10))
+        // Its frame has the 36 points of every button in the bar. A finger gets 44: three points above it count too.
+        switcher.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: -3)).tap()
+        XCTAssertTrue(row(otherHost).waitForExistence(timeout: 10), "a tap just above the switcher does not open it")
         XCTAssertTrue(row(otherHost).isSelected && !row(firstHost).isSelected)
         element("archives.switch.cancel").tap()
         XCTAssertTrue(element("archives.switch.cancel").waitForNonExistence(timeout: 10))
