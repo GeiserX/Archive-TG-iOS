@@ -4,7 +4,7 @@ import AVFoundation
 ///
 /// AVFoundation fetches media with its own HTTP stack, not the session's `URLSession`, so the session cookie
 /// goes in through the public `AVURLAssetHTTPCookiesKey`: an `HTTPCookie` built from the stored value for the
-/// server's host, port and path, and `Secure` only when the server is https. The private header-fields option is
+/// server's host, port and path, and `Secure` when it is for https. The private header-fields option is
 /// never used. The server answers byte ranges, which AVFoundation needs to stream a file.
 @MainActor
 enum PlayerFactory {
@@ -34,7 +34,8 @@ enum PlayerFactory {
             .port: "\(port)",
             .version: "1",
         ]
-        if client.server.isHTTPS { properties[.secure] = "TRUE" }
+        // Port 443 is there for the server that sends http on to https. An archive whose own address is http on 443 stays http.
+        if client.server.isHTTPS || port == 443 && client.server.baseURL.port != 443 { properties[.secure] = "TRUE" }
         return HTTPCookie(properties: properties)
     }
 

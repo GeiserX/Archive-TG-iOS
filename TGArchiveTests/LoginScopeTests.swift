@@ -215,6 +215,15 @@ struct LoginScopeTests {
         _ = await PlayerFactory.readiness(of: AVURLAsset(url: url, options: PlayerFactory.options(for: archive)))
         #expect(!other.requests.isEmpty && other.requests.allSatisfy { $0.cookie == nil }, "\(other.requests)")
         #expect(PlayerFactory.cookies(for: archive).map(\.portList) == (scheme == "https" ? [[443]] : [[80], [443]]))
+        #expect(PlayerFactory.cookies(for: archive).map(\.isSecure) == (scheme == "https" ? [true] : [false, true]))
+    }
+
+    @Test("The player's cookie for port 443 goes over https only, unless the archive's own address is http there", arguments: [
+        ("http://a.example:8000", [false, true]), ("http://a.example:443", [false]), ("https://a.example:8443", [true]),
+    ])
+    func secureCookies(address: String, isSecure: [Bool]) throws {
+        let archive = APIClient(server: try #require(ServerAddress.parse(address)).address, cookie: "secret")
+        #expect(PlayerFactory.cookies(for: archive).map(\.isSecure) == isSecure)
     }
 
     @Test("The player keeps the login when the archive sends it from its own port to the https one", arguments: ["/archive", ""])
