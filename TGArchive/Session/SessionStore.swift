@@ -213,6 +213,8 @@ final class SessionStore {
         static let installMarker = "installMarker"
         /// Of the versions that kept one login: the `id` of the one that a launch may bring back, empty once it is over.
         static let currentLogin = "currentLogin"
+        /// What stands there once this install has written a list. No login has this `id`.
+        static let hasList = "list"
     }
 
     private enum Credential {
@@ -267,7 +269,7 @@ final class SessionStore {
         case .unreadable:
             (list.isRebuildDue, list.isForgetDue) = (true, true)
             // The update did not get as far as a list that can be read, so the old login is still its own.
-            if let current = defaults.string(forKey: Keys.currentLogin) { list.importDue = .init(current: current) }
+            if let current = defaults.string(forKey: Keys.currentLogin), current != Keys.hasList { list.importDue = .init(current: current) }
         case .missing: break
         }
         forgetIfDue()
@@ -285,12 +287,9 @@ final class SessionStore {
         await resume()
     }
 
-    /// Whether this install had a list that is gone now. Its first write also emptied the note of the old version, and only
-    /// after that write does a record have a made-up name.
+    /// Whether this install had a list that is gone now.
     private var isListLost: Bool {
-        guard defaults.bool(forKey: Keys.installMarker), defaults.string(forKey: Keys.currentLogin) == "" else { return false }
-        guard let names = try? vault.names() else { return true }
-        return names.contains { $0 != oldRecordName }
+        defaults.bool(forKey: Keys.installMarker) && defaults.string(forKey: Keys.currentLogin) == Keys.hasList
     }
 
     /// The Keychain outlives the app, so the first launch of a new install releases every session a previous install left
@@ -319,7 +318,7 @@ final class SessionStore {
     /// where it is and the list gets it in one write, so an app that is closed on the way finds the old state or the new
     /// one. While the Keychain cannot be read the import stays due.
     private func importOldLogin() {
-        guard let due = list.importDue else { return defaults.set("", forKey: Keys.currentLogin) }
+        guard let due = list.importDue else { return defaults.set(Keys.hasList, forKey: Keys.currentLogin) }
         var next = list
         next.importDue = nil
         let record: StoredSession?
@@ -340,7 +339,7 @@ final class SessionStore {
             }
         }
         // Over for good from here on, also for a launch that finds no list.
-        if update(evenUnsaved: true, { $0 = next }) == .yes { defaults.set("", forKey: Keys.currentLogin) }
+        if update(evenUnsaved: true, { $0 = next }) == .yes { defaults.set(Keys.hasList, forKey: Keys.currentLogin) }
     }
 
     /// The records that the list does not name, whatever step they are left from.
@@ -1017,7 +1016,7 @@ final class SessionStore {
         (adding, signInRow, signOutUnconfirmed) = (nil, nil, [])
         forgetIfDue()
         phase = .connect
-        defaults.set("", forKey: Keys.currentLogin)
+        defaults.set(Keys.hasList, forKey: Keys.currentLogin)
         for id in ids + [oldRecordName] { deleteRecord(id) }
         await tearDown {
             await self.stopWork()

@@ -309,7 +309,8 @@ struct ArchiveRacesTests {
         phone.defaults.removeObject(forKey: ArchiveList.key)
         phone.vault.refuse([])
         let next = await phone.launch()
-        #expect(next.phase == .connect && next.archives.isEmpty && phone.vault.records.isEmpty)
+        #expect(next.phase == .archives && next.archives.allSatisfy { $0.needsSignIn(at: phone.now) })
+        #expect(phone.vault.records.values.allSatisfy { $0.cookie == nil })
     }
 
     @Test("R8: a sign-out whose write nobody can check ends nothing, and nothing older is written over it", arguments: [true, false])
@@ -553,11 +554,12 @@ struct ArchiveRacesTests {
         #expect(ArchiveText.all([archive, archive]).count == 1)
     }
 
-    @Test("R10: a list that this install wrote and that is gone counts as damaged", arguments: [true, false])
-    func missingList(canBeCounted: Bool) async throws {
+    @Test("R10: a list that this install wrote and that is gone counts as damaged, also when it held only the login of the update",
+          arguments: [true, false], [true, false])
+    func missingList(canBeCounted: Bool, hasAnother: Bool) async throws {
         let phone = updated(id: "one")
         let store = await phone.launch()
-        try await store.add(work, username: "ben")
+        if hasAnother { try await store.add(work, username: "ben") }
         let asked = home.mock.requests.count
         phone.defaults.removeObject(forKey: ArchiveList.key)
         if !canBeCounted {
@@ -567,7 +569,7 @@ struct ArchiveRacesTests {
         }
         for _ in 0..<2 {
             let next = await phone.launch()
-            #expect(next.phase == .archives && Set(next.names) == ["ana", "ben"])
+            #expect(next.phase == .archives && Set(next.names) == (hasAnother ? ["ana", "ben"] : ["ana"]))
             #expect(next.archives.allSatisfy { $0.needsSignIn(at: phone.now) } && phone.vault.records.values.allSatisfy { $0.cookie == nil })
             #expect(next.lastServer == nil)
         }

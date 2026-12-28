@@ -80,7 +80,7 @@ struct ArchivesTests {
         let store = await phone.launch()
         #expect(store.openName == "ana" && store.archives.count == 1 && store.openArchive == store.archives[0].id)
         #expect(home.mock.requests.map(\.path) == ["/api/auth/check"])
-        #expect(phone.defaults.string(forKey: "currentLogin") == "")
+        #expect(phone.defaults.string(forKey: "currentLogin") != id, "a launch without a list would take it over again")
 
         // It is a login like the others from now on.
         try await store.add(work, username: "ben")
