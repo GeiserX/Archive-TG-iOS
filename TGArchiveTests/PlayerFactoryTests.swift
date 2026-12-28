@@ -132,7 +132,7 @@ struct AudioPlaybackTests {
     }
 
     /// Never sounds, and still says it plays when its item ends, as the system's player can.
-    private final class SilentPlayer: AVPlayer, @unchecked Sendable {
+    private final class SilentPlayer: QuietPlayer, @unchecked Sendable {
         var plays = 0
         var seeks: [CMTime] = []
         override var timeControlStatus: AVPlayer.TimeControlStatus { .playing }

@@ -128,15 +128,11 @@ struct CellAccessTests {
 
     // MARK: - Playback
 
-    private final class SilentPlayer: AVPlayer, @unchecked Sendable {
-        override func play() {}
-    }
-
     @Test("A voice note that fails in the middle says so, and the next tap plays it anew")
     func failsInTheMiddle() async throws {
-        var players: [SilentPlayer] = []
+        var players: [QuietPlayer] = []
         let playback = AudioPlayback { item in
-            players.append(SilentPlayer(playerItem: item))
+            players.append(QuietPlayer(playerItem: item))
             return players.last!
         }
         let client = APIClient(server: DemoArchive.address, cookie: nil, configuration: .ephemeral)
@@ -224,7 +220,7 @@ struct CellAccessTests {
     }
 
     /// A player that says what iOS would, without a sound.
-    private final class ToldPlayer: AVPlayer, @unchecked Sendable {
+    private final class ToldPlayer: QuietPlayer, @unchecked Sendable {
         private var told = AVPlayer.TimeControlStatus.paused
         private var speed: Float = 0
         override var timeControlStatus: AVPlayer.TimeControlStatus { told }
