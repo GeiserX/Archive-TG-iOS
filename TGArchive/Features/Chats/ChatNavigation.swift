@@ -80,11 +80,13 @@ struct ChatRowLink<Label: View>: View {
 
 /// Closes the keyboard at the end of the transition that brings its screen. UIKit's search controller notes at a push that
 /// its field has the focus, and gives it back in the completion of the transition that returns. Closing the keyboard at the
-/// push does not help: the field can let go only after UIKit has looked. Nothing is kept for later, so a tap after the
-/// transition is always the user's.
+/// push does not help: the field can let go only after UIKit has looked. Until that completion the field takes no focus.
 ///
-/// A screen can also come back without a transition: a pop that is not animated, a tab. Then the keyboard closes on the
-/// next turn of the main queue, before any later touch.
+/// A screen can also come back without an animation: a pop, a tab. Then the field has its focus back together with its
+/// window. A tab can have a transition even so, and its end is too late: a person can type before it.
+///
+/// Either way the keyboard closes at the end of the same pass of the run loop, before a touch that waits is served. The next
+/// turn of the main queue comes after that touch, and would close the keyboard that it opened.
 ///
 /// Only a screen that comes back closes it. One that is new has no focus to give back, and a part of a screen that is made
 /// while a person types can find a transition under way: the search field's own, as it takes the focus.
@@ -104,7 +106,7 @@ private struct KeyboardCloser: UIViewControllerRepresentable {
             super.viewWillAppear(animated)
             defer { hasAppeared = true }
             guard hasAppeared else { return }
-            guard let transitionCoordinator else { return closeKeyboard() }
+            guard animated, let transitionCoordinator else { return closeKeyboard() }
             transitionCoordinator.animate(alongsideTransition: nil) { [weak self] context in
                 guard !context.isCancelled else { return }
                 // UIKit's own completion runs in the same turn and can come after this one.
@@ -113,7 +115,9 @@ private struct KeyboardCloser: UIViewControllerRepresentable {
         }
 
         private func closeKeyboard() {
-            DispatchQueue.main.async { [weak self] in self?.navigationController?.view.endEditing(true) }
+            RunLoop.main.perform(inModes: [.common]) { [weak self] in
+                MainActor.assumeIsolated { _ = self?.navigationController?.view.endEditing(true) }
+            }
         }
     }
 }
