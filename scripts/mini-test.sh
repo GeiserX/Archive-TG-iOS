@@ -64,6 +64,8 @@ xcodegen generate --quiet
 kind=$device
 [[ "$kind" != iphone ]] || kind=iphone-pro-max
 udid=$(scripts/pick-simulator.sh "$kind")
+scripts/prepare-simulator.sh "$udid"
+trap 'xcrun simctl shutdown "$udid" || true' EXIT
 rm -rf "$lane_dir/build/results.xcresult" "$lane_dir/build/results-live.xcresult"
 mkdir -p "$lane_dir/build"
 shot_dir=""
