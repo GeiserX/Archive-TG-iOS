@@ -780,6 +780,29 @@ struct ArchiveRacesTests {
         #expect(open.checks == asked + 1, "it was asked again in its pause")
     }
 
+    @Test("R15: when the check after a login without a cookie fails, it is asked again and downloads come back", arguments: [true, false])
+    func policyAfterAnonymousLogin(fails: Bool) async throws {
+        let new = ArchiveServer(), checks = Mutex(0)
+        new.special { request in
+            if request.path == "/api/login" { return .json(#"{"success": true, "message": "No login is needed"}"#) }
+            switch checks.withLock({ $0 += 1; return $0 }) {
+            case 1: return .json(#"{"authenticated": false, "auth_required": true}"#)
+            case 2 where fails: return .transportFailure(.timedOut)
+            case 2: return .json(#"{"authenticated": true, "auth_required": false}"#)
+            default: return .json(#"{"authenticated": true, "auth_required": false, "no_download": false}"#)
+            }
+        }
+        let store = await two().launch()
+        try await store.add(new, username: "cleo")
+        if fails {
+            try await waitFor { store.open?.noDownload == false }
+        } else {
+            // An answer that says nothing about downloads is an answer.
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(store.open?.noDownload == true && new.checks == 2)
+        }
+    }
+
     @Test("R3: a pause that a server asks for after a login without a cookie holds for the next look at it")
     func pauseAfterAnonymousLogin() async throws {
         let new = ArchiveServer(), checks = Mutex(0)

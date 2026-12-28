@@ -260,17 +260,37 @@ struct SessionStoreTests {
         #expect(server.requests(to: "/api/login").count == 1)
     }
 
+    /// Asks for a login at first. The login answers with a message and no cookie, and `isOpen` is what the check says after it.
+    private func withoutCookie(isOpen: Bool) -> MockServer {
+        let hasLogin = MockServer.Gate()
+        return MockServer { request in
+            if request.path == "/api/login" {
+                hasLogin.open()
+                return .json(#"{"success": true, "message": "Anonymous viewer access is enabled"}"#)
+            }
+            return .json(#"{"authenticated": false, "auth_required": \#(!(hasLogin.isOpen && isOpen))}"#)
+        }
+    }
+
     @Test("A login answer with a message and no cookie means anonymous mode")
     func loginOnAnonymousServer() async throws {
-        let server = MockServer { request in
-            request.path == "/api/login"
-                ? .json(#"{"success": true, "message": "Anonymous viewer access is enabled"}"#)
-                : .json(#"{"authenticated": false, "auth_required": true}"#)
-        }
+        let server = withoutCookie(isOpen: true)
         let store = store()
         try await store.connect(server.address.baseURL.absoluteString)
         try await store.signIn(username: "a", password: "b")
         #expect(try readySession(store).stored.role == .anonymous)
+    }
+
+    @Test("A login answer without a cookie from a server that still asks for a login fails and saves nothing")
+    func loginWithoutCookie() async throws {
+        let server = withoutCookie(isOpen: false)
+        let store = store()
+        try await store.connect(server.address.baseURL.absoluteString)
+        await #expect(throws: SessionError.api(.decoding("no session cookie in the sign-in answer"))) {
+            try await store.signIn(username: "a", password: "b")
+        }
+        #expect(store.phase == .signIn(server.address, prefilledToken: nil, reason: nil))
+        #expect(vault.stored == nil && store.archives.isEmpty)
     }
 
     // MARK: Launch

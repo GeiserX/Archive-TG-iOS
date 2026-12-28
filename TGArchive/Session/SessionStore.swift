@@ -793,8 +793,12 @@ final class SessionStore {
                 var check: AuthCheck?
                 do { check = try await client.get(.authCheck) } catch { _ = checkHolds.add(error, for: server) }
                 if mine != turn { throw .api(.transport(.cancelled)) }
-                try await adopt(Self.anonymous(at: server, noDownload: check?.noDownload ?? response.noDownload), inPlaceOf: row)
-                return
+                if check?.authRequired != true {
+                    let noDownload = check?.noDownload ?? response.noDownload
+                    try await adopt(Self.anonymous(at: server, noDownload: noDownload), inPlaceOf: row,
+                                    isPolicyKnown: check != nil || noDownload != nil)
+                    return
+                }
             }
             throw .api(.decoding("no session cookie in the sign-in answer"))
         }
@@ -850,7 +854,7 @@ final class SessionStore {
     ///
     /// `release` ends the new session when the login is not saved. When it is not known whether it was, both logins stay as
     /// they are, and the next launch goes by the list that it finds.
-    private func adopt(_ login: StoredSession, inPlaceOf row: String?, username: String? = nil,
+    private func adopt(_ login: StoredSession, inPlaceOf row: String?, username: String? = nil, isPolicyKnown: Bool = true,
                        release: () async -> Void = {}) async throws(SessionError) {
         guard readListAgain() else {
             await release()
@@ -896,10 +900,13 @@ final class SessionStore {
         adding = nil
         signInRow = nil
         await leave()
-        if mine == turn {
-            // Its own sign-out can have come meanwhile.
-            phase = list.open == id
-                ? .ready(Session(stored: record, client: makeClient(record.server, cookie: record.cookie))) : nothingOpen
+        // Its own sign-out can have come meanwhile.
+        if mine == turn, list.open == id {
+            let session = Session(stored: record, client: makeClient(record.server, cookie: record.cookie), isPolicyKnown: isPolicyKnown)
+            phase = .ready(session)
+            if !isPolicyKnown { verifyLater(session) }
+        } else if mine == turn {
+            phase = nothingOpen
         }
         // Not waited for: the new archive is open, and the old session has no other use.
         for record in replaced { Task { _ = await self.logout(record) } }
