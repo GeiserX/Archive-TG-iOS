@@ -769,6 +769,20 @@ struct ArchiveRacesTests {
         }
     }
 
+    @Test("R5: an open server is not asked again when the user went on to another address while the launch still clears")
+    func otherServerDuringTheLaunch() async throws {
+        let (phone, open) = try await closedServer(then: .json(#"{"authenticated": true, "auth_required": false}"#))
+        let store = phone.store(), asked = open.checks, gate = MockServer.Gate()
+        store.addWipeStep { while !gate.isOpen { try? await Task.sleep(for: .milliseconds(5)) } }
+        let launch = Task { await store.restore() }
+        try await waitFor { store.signInArchive?.id == "id-0" }
+        store.changeServer()
+        gate.open()
+        await launch.value
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(store.openArchive == nil && store.signInArchive?.id == "id-0" && open.checks == asked)
+    }
+
     @Test("R3: a pause that an open server asks for behind the sign-in screen holds for the next look at it")
     func pauseBehindTheSignIn() async throws {
         let (phone, open) = try await closedServer(then: .json("{}", status: 503, headers: ["Retry-After": "60"]))

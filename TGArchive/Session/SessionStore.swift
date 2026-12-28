@@ -432,8 +432,10 @@ final class SessionStore {
         if archive.needsSignIn(at: now()) {
             phase = .signIn(archive.login!.server, prefilledToken: nil, reason: archive.endReason(at: now()))
             signInRow = id
+            // The screen shows by now, so the user can have moved on in the meantime.
+            let mine = turn
             await tearDown { await self.wipe(client: nil) }
-            askWhetherOpenAgain(archive)
+            if mine == turn { askWhetherOpenAgain(archive) }
             return
         }
         // The session can be there and not readable now, so everything of it stays.
