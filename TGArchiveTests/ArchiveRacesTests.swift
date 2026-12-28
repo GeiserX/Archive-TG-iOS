@@ -685,6 +685,39 @@ struct ArchiveRacesTests {
         #expect(store.archives.count == 2 && store.archives.allSatisfy { !$0.needsSignIn(at: phone.now) })
     }
 
+    /// A phone whose open archive is of a server that began to ask for a login, and the server that will answer the next check so.
+    private func closedServer(then answer: MockServer.Response) async throws -> (phone: Phone, server: ArchiveServer) {
+        let open = ArchiveServer(isOpen: true), phone = Phone([open.saved("", role: .anonymous)])
+        open.special { $0.path == "/api/auth/check" ? .json(#"{"authenticated": false, "auth_required": true}"#) : nil }
+        #expect(await phone.launch().signInArchive?.id == "id-0")
+        open.special { $0.path == "/api/auth/check" ? answer : nil }
+        return (phone, open)
+    }
+
+    @Test("R5: an open server that answers once the user went on to another address opens nothing over the form", arguments: [true, false])
+    func openServerAnswersLate(goesOn: Bool) async throws {
+        let gate = MockServer.Gate()
+        var answer = MockServer.Response.json(#"{"authenticated": true, "auth_required": false}"#)
+        answer.gate = gate
+        let (phone, open) = try await closedServer(then: answer)
+        let store = phone.store(), asked = open.checks
+        let screen = try HostedScreen(RootView(store: store))
+        try await waitFor { open.checks == asked + 1 }
+        let change = String(localized: "signin.changeServer")
+        #expect(await screen.wait { $0.element(change) != nil })
+        if goesOn {
+            #expect(screen.element(change)?.accessibilityActivate() == true)
+            #expect(await screen.wait { $0.element(change) == nil })
+        }
+        gate.open()
+        if goesOn {
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(store.openArchive == nil && store.signInArchive?.id == "id-0")
+        } else {
+            try await waitFor { store.openArchive == "id-0" }
+        }
+    }
+
     @Test("R5: a tap on the open archive whose cookie has expired leads to its sign-in")
     func openOneExpired() async throws {
         let phone = Phone([home.saved("ana", expires: Date().addingTimeInterval(86_400)), work.saved("ben")])

@@ -3,10 +3,12 @@ import SwiftUI
 /// Picks the screen for the session phase: connect, sign in, or the archive. It owns the one `SessionStore`
 /// and hands it to every screen through the environment.
 struct RootView: View {
-    @State private var store = SessionStore()
+    @State private var store: SessionStore
     /// The user tapped "Other server" on the sign-in screen.
     @State private var changingServer = false
     @Environment(\.scenePhase) private var scenePhase
+
+    init(store: SessionStore = SessionStore()) { _store = State(initialValue: store) }
 
     var body: some View {
         content
@@ -49,7 +51,10 @@ struct RootView: View {
                             onConnected: { changingServer = false })
             } else {
                 SignInView(server: server, prefilledToken: prefilledToken, reason: reason, row: store.phaseArchive,
-                           username: store.lastUsername(on: server), onChangeServer: { changingServer = true })
+                           username: store.lastUsername(on: server), onChangeServer: {
+                               store.changeServer()
+                               changingServer = true
+                           })
                     .id(SignInIdentity(server: server, token: prefilledToken, reason: reason, row: store.phaseArchive?.id))
             }
         case let .ready(session):

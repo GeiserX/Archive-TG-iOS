@@ -638,6 +638,9 @@ final class SessionStore {
         adding = .connect
     }
 
+    /// The user leaves the sign-in screen of `phase` for another server. An answer about that screen that still comes opens nothing.
+    func changeServer() { turn += 1 }
+
     /// Another server than the one on the sign-in screen of the add flow.
     func changeServerToAdd() {
         guard adding != nil else { return }
