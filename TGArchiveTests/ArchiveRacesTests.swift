@@ -846,6 +846,20 @@ struct ArchiveRacesTests {
         #expect(screen.element { $0.contains(reason) } != nil)
     }
 
+    @Test("R9: the sign-in screen of a server that did not confirm its sign-out still names the other one that did not")
+    func noticeOfTheOther() async throws {
+        for server in [home, work] { server.special { $0.path == "/api/logout" ? .transportFailure(.timedOut) : nil } }
+        let store = two().store()
+        let screen = try HostedScreen(RootView(store: store))
+        try await waitFor { store.openName == "ana" }
+        await store.signOutOfAll()
+        try await store.connect(home.url)
+        let notice = try #require(store.signOutNotice), change = String(localized: "signin.changeServer")
+        #expect(await screen.wait { $0.element(change) != nil })
+        #expect(await screen.wait { $0.element { $0.contains(notice) } != nil })
+        #expect(notice.contains(work.mock.host) && screen.element { $0.contains(String(localized: "signin.notice.localSignOut")) } == nil)
+    }
+
     @Test("R5: a tap on the open archive whose cookie has expired leads to its sign-in")
     func openOneExpired() async throws {
         let phone = Phone([home.saved("ana", expires: Date().addingTimeInterval(86_400)), work.saved("ben")])

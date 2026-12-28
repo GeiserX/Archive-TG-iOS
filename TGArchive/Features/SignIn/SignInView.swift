@@ -321,8 +321,10 @@ struct SignInView: View {
         }
     }
 
-    /// This server did not confirm the last sign-out, and the screen has no other reason to show.
-    private var isAfterItsSignOut: Bool { reason == nil && store.signOutUnconfirmed.contains { $0.server == server } }
+    /// Only this server did not confirm the last sign-out, and the screen has no other reason to show.
+    private var isAfterItsSignOut: Bool {
+        reason == nil && !store.signOutUnconfirmed.isEmpty && store.signOutUnconfirmed.allSatisfy { $0.server == server }
+    }
 
     private var retry: (() async -> Void)? {
         // Locked out, it counts down until the server takes another try.
