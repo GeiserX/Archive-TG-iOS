@@ -20,6 +20,10 @@ enum APIError: Error, Equatable, Sendable {
     case server(status: Int, detail: String?)
     /// The address answers, but not as an Archive-TG server.
     case notAnArchiveServer
+    /// The server has no login mode configured any more. That says nothing about a saved login.
+    case setupRequired
+    /// The server signs people in through a proxy identity header now. That says nothing about a saved login either.
+    case proxyAuthUnsupported
     /// No answer: offline, timed out, refused, blocked by App Transport Security, or cancelled.
     case transport(URLError.Code)
     /// The answer did not decode. Carries the coding path, never the payload.
@@ -69,7 +73,8 @@ enum APIError: Error, Equatable, Sendable {
         case .decoding, .tooManyRequests: true
         // Even after too many sign-ins: here the time to wait is known.
         case let .held(error, _): error == .rateLimited || error.canRetry
-        case .unauthorized, .forbidden, .notFound, .rateLimited, .badRequest, .notAnArchiveServer: false
+        case .unauthorized, .forbidden, .notFound, .rateLimited, .badRequest, .notAnArchiveServer,
+             .setupRequired, .proxyAuthUnsupported: false
         }
     }
 
@@ -151,6 +156,10 @@ enum APIError: Error, Equatable, Sendable {
             status >= 500 ? String(localized: "api.error.server \(status)") : String(localized: "api.error.status \(status)")
         case .notAnArchiveServer:
             String(localized: "api.error.notAnArchiveServer")
+        case .setupRequired:
+            String(localized: "api.error.setupRequired")
+        case .proxyAuthUnsupported:
+            String(localized: "session.error.proxyAuthUnsupported")
         case .transport(.appTransportSecurityRequiresSecureConnection):
             String(localized: "api.error.httpsRequired")
         case .transport(.cancelled):

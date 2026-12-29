@@ -60,10 +60,10 @@ struct SessionEndTests {
         #expect(home.requests(to: "/api/logout").isEmpty)
     }
 
-    /// The old login is still in the Keychain, so the demo asks its server to end it, and the server takes its time.
+    /// The last sign-out is not through yet, so the demo waits for it, and the server takes its time.
     @Test("Cancel on Other Server calls off the demo too: it opens nothing, and takes no newer login with it")
     func cancelledDemo() async throws {
-        let gate = MockServer.Gate(), isSlow = Mutex(false)
+        let gate = MockServer.Gate(), isSlow = Mutex(true)
         let archive = FakeArchive.handler()
         let server = MockServer { request in
             if request.path == "/api/auth/check", request.cookie == "viewer_auth=c" { return Self.check }
@@ -73,11 +73,8 @@ struct SessionEndTests {
         }
         let (vault, defaults) = moody(server, isInstalled: true)
         let store = await launch(vault, defaults)
-        vault.refuses.withLock { $0.delete = true }
-        await store.signOut()
-        vault.refuses.withLock { $0.delete = false }
-        #expect(vault.slot.stored != nil)
-        isSlow.withLock { $0 = true }
+        let leaving = Task { await store.signOut() }
+        try await waitFor { server.requests(to: "/api/logout").count == 1 }
 
         let cancelled = Counter(), opened = Counter()
         let screen = try HostedScreen(ConnectView(onCancel: { cancelled.count += 1 }, onConnected: { opened.count += 1 })
@@ -85,20 +82,20 @@ struct SessionEndTests {
         let demo = String(localized: "connect.demo"), cancel = String(localized: "common.cancel")
         #expect(await screen.wait { $0.element(demo) != nil && $0.element(cancel) != nil })
         #expect(try #require(screen.element(demo)).accessibilityActivate())
-        #expect(await screen.wait { _ in server.requests(to: "/api/logout").count == 2 })
         #expect(await screen.wait { $0.element(demo)?.accessibilityTraits.contains(.notEnabled) == true }, "a second tap opens it twice")
         #expect(try #require(screen.element(cancel)).accessibilityActivate())
         #expect(await screen.wait { _ in cancelled.count == 1 })
 
         let signIn = Task { try await store.signIn(username: "admin", password: "x") }
-        for _ in 0..<100 where !store.phase.isReady { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(300))
         #expect(server.requests(to: "/api/login").isEmpty, "it signed in before the old session was over")
         gate.open()
+        await leaving.value
         try await signIn.value
         try await Task.sleep(for: .milliseconds(300))
         guard case let .ready(session) = store.phase else { Issue.record("no session: \(store.phase)"); return }
         #expect(!session.isDemo && opened.count == 0)
-        #expect(vault.slot.stored == session.stored)
+        #expect(vault.stored == session.stored)
         #expect(!session.client.hasEnded)
         #expect(await launch(vault, defaults).phase.isReady)
     }
@@ -198,35 +195,17 @@ struct SessionEndTests {
         #expect(cache.cachedResponse(for: URLRequest(url: url)) == nil)
     }
 
-    /// A Keychain that refuses for a time.
-    private final class MoodyVault: SessionVault {
-        let slot: MemoryVault
-        let refuses = Mutex((load: false, delete: false))
-        /// Runs before and after a save has written.
-        let onSave = Mutex<(@Sendable (_ isWritten: Bool) -> Void)?>(nil)
-        init(_ session: StoredSession) { slot = MemoryVault(session) }
-        struct Refused: Error {}
-        func load() throws -> StoredSession? { if refuses.withLock({ $0.load }) { throw Refused() }; return try slot.load() }
-        func save(_ session: StoredSession) throws {
-            let onSave = onSave.withLock { $0 }
-            onSave?(false)
-            try slot.save(session)
-            onSave?(true)
-        }
-        func delete() throws { if refuses.withLock({ $0.delete }) { throw Refused() }; try slot.delete() }
-    }
-
-    private func launch(_ vault: MoodyVault, _ defaults: UserDefaults) async -> SessionStore {
+    private func launch(_ vault: MemoryVault, _ defaults: UserDefaults) async -> SessionStore {
         let store = SessionStore(vault: vault, defaults: defaults, configuration: MockServer.configuration(),
                                  cache: MockServer.cache(), files: FakeArchive.files())
         await store.restore()
         return store
     }
 
-    private func moody(_ server: MockServer, isInstalled: Bool) -> (MoodyVault, UserDefaults) {
+    private func moody(_ server: MockServer, isInstalled: Bool) -> (MemoryVault, UserDefaults) {
         let defaults = UserDefaults(suiteName: "tgarchive.tests.\(UUID().uuidString)")!
         if isInstalled { defaults.set(true, forKey: "installMarker") }
-        return (MoodyVault(StoredSession(server: server.address, cookie: "c", cookieExpires: nil, username: "family",
+        return (MemoryVault(StoredSession(server: server.address, cookie: "c", cookieExpires: nil, username: "family",
                                          role: .viewer, noDownload: false)), defaults)
     }
 
@@ -238,17 +217,19 @@ struct SessionEndTests {
         let (vault, defaults) = moody(server, isInstalled: true)
         let first = await launch(vault, defaults)
         guard case .ready = first.phase else { Issue.record("no session"); return }
-        vault.refuses.withLock { $0.delete = true }
+        // The record of a session that the server ended stays without its cookie, so there it is the write that fails.
+        vault.refuse(signsOut ? [.delete] : [.save])
         if signsOut { await first.signOut() } else { await first.sessionEnded() }
-        #expect(vault.slot.stored != nil)
+        #expect(vault.stored?.cookie == "c")
         let asked = server.requests.count
+        let after: SessionStore.Phase = signsOut ? .connect : .signIn(server.address, prefilledToken: nil, reason: .ended)
 
         // Still refused, and then not any more.
-        #expect(await launch(vault, defaults).phase == .connect)
-        #expect(vault.slot.stored != nil)
-        vault.refuses.withLock { $0.delete = false }
-        #expect(await launch(vault, defaults).phase == .connect)
-        #expect(vault.slot.stored == nil)
+        #expect(await launch(vault, defaults).phase == after)
+        #expect(vault.stored?.cookie == "c")
+        vault.refuse([])
+        #expect(await launch(vault, defaults).phase == after)
+        #expect(vault.stored?.cookie == nil && (vault.stored == nil) == signsOut)
         #expect(server.requests.count == asked, "the old login was used again")
 
         // A new login is not taken for the old one.
@@ -262,51 +243,14 @@ struct SessionEndTests {
     func reinstalled(refusesToLoad: Bool) async throws {
         let server = MockServer { $0.path == "/api/logout" ? .json(#"{"success": true}"#) : Self.check }
         let (vault, defaults) = moody(server, isInstalled: false)
-        vault.refuses.withLock { $0 = (refusesToLoad, !refusesToLoad) }
+        vault.refuse(refusesToLoad ? [.load] : [.delete])
         for _ in 0..<2 { #expect(await launch(vault, defaults).phase == .connect) }
-        #expect(vault.slot.stored != nil, "it is gone, and the server was not told")
-        vault.refuses.withLock { $0 = (false, false) }
+        #expect(vault.stored != nil, "it is gone, and the server was not told")
+        vault.refuse([])
         #expect(await launch(vault, defaults).phase == .connect)
-        #expect(vault.slot.stored == nil)
+        #expect(vault.stored == nil)
         #expect(server.requests(to: "/api/logout").last?.cookie == "viewer_auth=c")
         #expect(server.requests(to: "/api/auth/check").isEmpty)
-    }
-
-    /// The app is closed around the write of a new login, while the Keychain still has an old one that it did not delete.
-    @Test("An app closed around the write of a login brings back the new one if it is there, and never the old one",
-          arguments: [true, false], [true, false])
-    func closedDuringASave(isWritten: Bool, isInstalled: Bool) async throws {
-        let archive = FakeArchive.handler()
-        let server = MockServer { $0.path == "/api/auth/check" && $0.cookie == "viewer_auth=c" ? Self.check : archive($0) }
-        let (vault, defaults) = moody(server, isInstalled: isInstalled)
-        vault.refuses.withLock { $0.delete = true }
-        let store = await launch(vault, defaults)
-        if isInstalled { await store.signOut() } else { try await store.connect(server.address.baseURL.absoluteString) }
-
-        // What the next launch finds: the Keychain and the settings as they were at that moment.
-        let left = Mutex<(login: StoredSession?, settings: [String: any Sendable])>((nil, [:]))
-        nonisolated(unsafe) let settings = defaults
-        vault.onSave.withLock { onSave in
-            onSave = { [slot = vault.slot] in
-                guard $0 == isWritten else { return }
-                let kept = ["currentLogin", "installMarker", "cleanupPending"].reduce(into: [String: any Sendable]()) {
-                    if let text = settings.object(forKey: $1) as? String { $0[$1] = text }
-                    else if let flag = settings.object(forKey: $1) as? Bool { $0[$1] = flag }
-                }
-                left.withLock { $0 = (slot.stored, kept) }
-            }
-        }
-        try await store.signIn(username: "admin", password: "x")
-        let asked = server.requests(to: "/api/logout").count
-        let (login, kept) = left.withLock { $0 }
-        #expect(login?.cookie == (isWritten ? FakeArchive.cookie : "c"))
-
-        let (closed, next) = (MoodyVault(try #require(login)), UserDefaults(suiteName: "tgarchive.tests.\(UUID().uuidString)")!)
-        for (key, value) in kept { next.set(value, forKey: key) }
-        let phase = await launch(closed, next).phase
-        #expect(phase.isReady == isWritten)
-        #expect(closed.slot.stored == (isWritten ? login : nil))
-        if isWritten { #expect(server.requests(to: "/api/logout").count == asked, "it signed the new login out") }
     }
 
     @Test("A sign-out waits for the wipe of the files, and the screen does not")
@@ -344,9 +288,10 @@ struct SessionEndTests {
 
     /// A Keychain that cannot be read now.
     private struct LockedVault: SessionVault {
-        func load() throws -> StoredSession? { throw KeychainError() }
-        func save(_ session: StoredSession) throws {}
-        func delete() throws { Issue.record("it deleted the session") }
+        func names() throws -> [String] { throw KeychainError() }
+        func load(_ name: String) throws -> StoredSession? { throw KeychainError() }
+        func save(_ session: StoredSession, as name: String) throws {}
+        func delete(_ name: String) throws { Issue.record("it deleted the session") }
         struct KeychainError: Error {}
     }
 
@@ -370,8 +315,8 @@ struct SessionEndTests {
     func unreadableThenReplaced(byTheDemo: Bool) async throws {
         let server = MockServer { _ in Self.check }
         let (vault, defaults) = moody(server, isInstalled: true)
-        defaults.set(try #require(vault.slot.stored).id, forKey: "currentLogin")
-        vault.refuses.withLock { $0 = (true, true) }
+        defaults.set(try #require(vault.stored).id, forKey: "currentLogin")
+        vault.refuse([.load, .delete], for: oldRecordName)
         let cache = MockServer.cache()
         let store = SessionStore(vault: vault, defaults: defaults, configuration: MockServer.configuration(), cache: cache,
                                  files: FakeArchive.files())
@@ -382,16 +327,16 @@ struct SessionEndTests {
         await store.restore()
         #expect(FileManager.default.fileExists(atPath: file) && cache.cachedResponse(for: old) != nil, "the launch wiped them")
 
-        if byTheDemo { try await store.startDemo() } else { try await store.connect(MockServer { _ in Self.check }.address.baseURL.absoluteString) }
+        if byTheDemo { try await store.startDemo() } else { try await store.connect(MockServer { _ in .json(#"{"authenticated": true, "auth_required": false}"#) }.address.baseURL.absoluteString) }
         #expect(!FileManager.default.fileExists(atPath: file))
         #expect(cache.cachedResponse(for: old) == nil)
 
-        // The login is still in the Keychain, and does not come back once that can be read.
-        #expect(vault.slot.stored != nil)
-        vault.refuses.withLock { $0 = (false, false) }
-        #expect(await launch(vault, defaults).phase == .connect)
-        #expect(vault.slot.stored == nil)
-        #expect(server.requests.isEmpty, "the old login was used again")
+        // Nobody signed it out, so it is there again once the Keychain can be read.
+        #expect(vault.records[oldRecordName] != nil, "R2: the archive that was added meanwhile overwrote it")
+        vault.refuse([], for: oldRecordName)
+        let next = await launch(vault, defaults)
+        #expect(next.archives.contains { $0.login?.server == server.address })
+        #expect(vault.records[oldRecordName]?.cookie == "c")
     }
 
     @Test("A launch with a session keeps its files")

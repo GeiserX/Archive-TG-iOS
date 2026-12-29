@@ -55,7 +55,7 @@ struct ChatView: View {
     }
 
     private var context: ThreadContext {
-        ThreadContext(ref: model.ref, noDownload: session.stored.noDownload)
+        ThreadContext(ref: model.ref, noDownload: session.noDownload)
     }
 
     var body: some View {
@@ -94,7 +94,7 @@ struct ChatView: View {
         }
         .environment(\.openMedia) { viewing = $0 }
         .environment(\.previewFile) { previewURL = $0 }
-        .mediaViewer($viewing, canShare: !session.stored.noDownload)
+        .mediaViewer($viewing, canShare: !session.noDownload)
         .quickLookPreview($previewURL)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { newSize in
             layout.measure(newSize, keeping: resizeTarget)

@@ -69,6 +69,8 @@ final class DemoArchive: @unchecked Sendable {
     }
 
     func respond(method: String, path: [String], query: [String: String]) -> Response {
+        // Its file is missing or damaged. The screens then say that it did not load, instead of showing an empty archive.
+        if chats.isEmpty { return notFound }
         switch (method, path.joined(separator: "/")) {
         case ("GET", "api/health"): return json(["status": "ok"])
         case ("GET", "api/auth/check"): return json(authCheck)

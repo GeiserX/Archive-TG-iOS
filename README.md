@@ -16,7 +16,7 @@ Archive TG is part of the open-source Archive-TG project and is independent of T
 - **Every message kind.** Formatted text, replies, forwards, reactions, polls, locations, venues, contacts, stickers, pinned messages, service rows, and marks for messages that were edited or deleted after the backup saved them.
 - **Media.** Zoomable photos, videos and round videos through AVKit, voice notes and audio with their transcripts, documents in Quick Look, and the share sheet when the login allows downloads.
 - **Search.** Every message the login can see, with a jump to the hit inside its chat.
-- **One login per device.** The session cookie lives in the Keychain on this device. When you sign out, the app deletes it and asks the server to end the session.
+- **Several archives.** Keep several servers, accounts and share links, and switch between them in two taps without a password. One is open at a time. The logins live in the Keychain on this device. When you sign out of one, or of all, the app deletes it and asks its server to end the session.
 - **Native.** SwiftUI, Swift 6, iOS 18, iPhone and iPad, English and Spanish, no third-party packages, no web views.
 
 ## Quick start

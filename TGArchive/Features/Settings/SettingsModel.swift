@@ -31,11 +31,12 @@ final class SettingsModel {
         return stats
     }
 
-    func signOut(using store: SessionStore) async {
+    /// Exit Demo, or the end of the archive that the question named, also when another one is open by now.
+    func signOut(_ session: Session, using store: SessionStore) async {
         guard !isSigningOut else { return }
         isSigningOut = true
         defer { isSigningOut = false }
-        await store.signOut()
+        if let id = session.stored.id, !session.isDemo { await store.signOut(id) } else { await store.signOut() }
     }
 
     /// Drops the media, thumbnails, decoded images and downloaded files kept on the device. They download
@@ -56,34 +57,17 @@ final class SettingsModel {
     }
 
     /// "Owner", "Viewer", "Share link “Hike photos”" or "Open server".
-    static func roleLabel(for stored: StoredSession) -> String {
+    nonisolated static func roleLabel(for stored: StoredSession) -> String {
         switch stored.role {
         case .master: String(localized: "settings.role.master")
         case .viewer: String(localized: "settings.role.viewer")
         case .anonymous: String(localized: "settings.role.anonymous")
         case .token:
-            if let name = shareLinkName(stored.username) {
+            if let name = stored.linkLabel {
                 String(localized: "settings.role.token.named \(name)")
             } else {
                 String(localized: "settings.role.token")
             }
         }
-    }
-
-    /// The account name to show next to the role. A share link has none: the server names it `token:<label>`,
-    /// and the label is already part of the role.
-    static func accountName(for stored: StoredSession) -> String? {
-        switch stored.role {
-        case .master, .viewer: stored.username.flatMap { $0.isEmpty ? nil : $0 }
-        case .token, .anonymous: nil
-        }
-    }
-
-    /// The label the owner gave a share link, from the `token:<label>` username the server reports.
-    static func shareLinkName(_ username: String?) -> String? {
-        guard var name = username else { return nil }
-        if name.hasPrefix("token:") { name.removeFirst("token:".count) }
-        name = name.trimmingCharacters(in: .whitespaces)
-        return name.isEmpty ? nil : name
     }
 }

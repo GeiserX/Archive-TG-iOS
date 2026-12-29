@@ -67,7 +67,7 @@ struct ThreadPictureTests {
     func timeUnderAMissingPhoto(count: Int, isMissing: Bool) async throws {
         let server = MockServer { request in
             if request.path == "/api/auth/check" {
-                return .json(#"{"authenticated": true, "auth_required": true, "role": "viewer"}"#)
+                return .json(#"{"authenticated": true, "auth_required": true, "role": "viewer", "no_download": false}"#)
             }
             return isMissing && request.path.hasSuffix("/1_photo") ? .init(status: 404)
                 : .init(status: 200, body: Self.photo(.green))
@@ -101,7 +101,7 @@ struct ThreadPictureTests {
         let isReplaced = Mutex(false)
         let server = MockServer { request in
             request.path == "/api/auth/check"
-                ? .json(#"{"authenticated": true, "auth_required": true, "role": "viewer"}"#)
+                ? .json(#"{"authenticated": true, "auth_required": true, "role": "viewer", "no_download": false}"#)
                 : .init(status: 200, body: Self.photo(isReplaced.withLock { $0 } ? .magenta : .green))
         }
         let (store, _) = try await session(server)
@@ -132,7 +132,7 @@ struct ThreadPictureTests {
     func replacedInTheViewer() async throws {
         let server = MockServer { request in
             if request.path == "/api/auth/check" {
-                return .json(#"{"authenticated": true, "auth_required": true, "role": "viewer"}"#)
+                return .json(#"{"authenticated": true, "auth_required": true, "role": "viewer", "no_download": false}"#)
             }
             return request.query["v"] == "2" ? .init(status: 200, body: Self.photo(.magenta))
                 : .init(status: 200, body: Self.photo(.green), delay: 20)
@@ -250,7 +250,7 @@ struct ThreadPictureTests {
             server = MockServer { request in
                 switch request.path {
                 case "/api/auth/check":
-                    return .json(#"{"authenticated": true, "auth_required": true, "role": "viewer"}"#)
+                    return .json(#"{"authenticated": true, "auth_required": true, "role": "viewer", "no_download": false}"#)
                 case "/api/chats/r/messages":
                     let before = request.query["before_id"].flatMap { Int($0) } ?? 201
                     let isOpen = gate.isOpen.withLock { $0 }
@@ -395,7 +395,7 @@ struct ThreadPictureTests {
         let server = MockServer { request in
             switch request.path {
             case "/api/auth/check":
-                return .json(#"{"authenticated": true, "auth_required": true, "role": "viewer"}"#)
+                return .json(#"{"authenticated": true, "auth_required": true, "role": "viewer", "no_download": false}"#)
             case "/api/chats/r/messages":
                 let before = request.query["before_id"].flatMap { Int($0) } ?? 51
                 let after = request.query["after_id"].flatMap { Int($0) } ?? 0

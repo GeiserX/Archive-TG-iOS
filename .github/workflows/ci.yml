@@ -28,11 +28,11 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 120
     # The test-count floor; raise it when a change adds tests. scripts/mini-test.sh reads it by name.
-    # 496 = 477 unit tests plus 19 iPhone UI tests, four of them the iPhone-only sign-in rotation tests. The four
+    # 637 = 613 unit tests plus 24 iPhone UI tests, four of them the iPhone-only sign-in rotation tests. The four
     # unit tests against the demo have a floor of their own, so that others cannot make up for them.
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-      MIN_TESTS_IPHONE: 496
+      MIN_TESTS_IPHONE: 637
       MIN_TESTS_LIVE: 4
     steps:
       - &checkout
@@ -61,11 +61,14 @@ jobs:
         run: bash scripts/test-pick-simulator.sh
 
       - &demo-start
-        name: Start the demo server
+        name: Start the demo servers
         env:
           DATA_DIR: ${{ runner.temp }}/demo-data
           SRC_DIR: ${{ runner.temp }}/demo-src
-        run: scripts/demo-server.sh start
+        # The second one is for the tests that keep several archives.
+        run: |
+          scripts/demo-server.sh start
+          DATA_DIR="$DATA_DIR-2" PORT=8001 scripts/demo-server.sh start
 
       # The store screenshots need a 6.9-inch iPhone: the newest Pro Max on the newest runtime. The status bar
       # is pinned so every screenshot shows the same time, signal and battery.
@@ -73,7 +76,7 @@ jobs:
         id: sim
         run: |
           udid=$(scripts/pick-simulator.sh iphone-pro-max)
-          xcrun simctl bootstatus "$udid" -b >/dev/null
+          scripts/prepare-simulator.sh "$udid"
           xcrun simctl status_bar "$udid" override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 \
             --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100
           xcrun simctl list devices | grep "$udid"
@@ -136,6 +139,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           TEST_RUNNER_TGARCHIVE_DEMO_URL: http://127.0.0.1:8000
+          TEST_RUNNER_TGARCHIVE_DEMO_URL_2: http://127.0.0.1:8001
           TEST_RUNNER_TGARCHIVE_SCREENSHOT_DIR: ${{ github.workspace }}/build/screenshots
         run: |
           set -o pipefail
@@ -182,12 +186,14 @@ jobs:
             | grep -E "error:|\*\* BUILD"
 
       - &demo-stop
-        name: Stop the demo server
+        name: Stop the demo servers
         if: always()
         env:
           DATA_DIR: ${{ runner.temp }}/demo-data
           SRC_DIR: ${{ runner.temp }}/demo-src
-        run: scripts/demo-server.sh stop
+        run: |
+          scripts/demo-server.sh stop
+          DATA_DIR="$DATA_DIR-2" PORT=8001 scripts/demo-server.sh stop
 
       - &keep-results
         name: Keep the test results
@@ -199,6 +205,7 @@ jobs:
             build/results*.xcresult
             build/*.log
             ${{ runner.temp }}/demo-data/viewer.log
+            ${{ runner.temp }}/demo-data-2/viewer.log
           retention-days: 7
 
   # The app is universal, so the UI tests run again on the narrowest iPad that shows the list beside the chat,
@@ -207,10 +214,10 @@ jobs:
     name: iPad
     runs-on: xcode-27
     timeout-minutes: 120
-    # 27 = 14 shared UI tests plus 13 iPad layout tests. scripts/mini-test.sh reads it by name.
+    # 32 = 19 shared UI tests plus 13 iPad layout tests. scripts/mini-test.sh reads it by name.
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-      MIN_TESTS_IPAD: 27
+      MIN_TESTS_IPAD: 32
     steps:
       - *checkout
       - *toolchain
@@ -222,7 +229,7 @@ jobs:
         id: sim
         run: |
           udid=$(scripts/pick-simulator.sh ipad-11)
-          xcrun simctl bootstatus "$udid" -b >/dev/null
+          scripts/prepare-simulator.sh "$udid"
           xcrun simctl list devices | grep "$udid"
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
 
@@ -244,6 +251,7 @@ jobs:
         timeout-minutes: 75
         env:
           TEST_RUNNER_TGARCHIVE_DEMO_URL: http://127.0.0.1:8000
+          TEST_RUNNER_TGARCHIVE_DEMO_URL_2: http://127.0.0.1:8001
         run: |
           set -o pipefail
           xcodebuild test-without-building \
@@ -270,7 +278,7 @@ jobs:
         run: |
           set -o pipefail
           udid=$(scripts/pick-simulator.sh ipad-13)
-          xcrun simctl bootstatus "$udid" -b >/dev/null
+          scripts/prepare-simulator.sh "$udid"
           xcrun simctl status_bar "$udid" override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 \
             --batteryState charged --batteryLevel 100
           xcrun simctl list devices | grep "$udid"

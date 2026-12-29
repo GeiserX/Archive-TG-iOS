@@ -100,6 +100,9 @@ struct ChatListScreen: View {
         .searchFocused($isTyping)
         .closesKeyboardOnReturn()
         .toolbar {
+            if !archived, !session.isDemo, let store, store.archives.count > 1 {
+                ToolbarItem(placement: .topBarLeading) { ArchiveSwitcher() }
+            }
             if !archived && !model.folders.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) { folderMenu }
             }

@@ -2,6 +2,8 @@ import SwiftUI
 
 /// First run and after a sign-out from an open server: the server address, or a pasted share link.
 struct ConnectView: View {
+    /// In the add flow another archive can be open, so the demo and the saved ones are not offered.
+    var isAdding = false
     /// Set when the user came here from sign-in to change server; shows a Cancel button.
     var onCancel: (() -> Void)?
     /// Called once the store has moved on.
@@ -18,8 +20,9 @@ struct ConnectView: View {
     static let serverDocs = URL(string: "https://github.com/GeiserX/Archive-TG")!
     static let accessDocs = URL(string: "https://github.com/GeiserX/Archive-TG/blob/main/docs/viewer/access.md")!
 
-    init(initialAddress: String = "", onCancel: (() -> Void)? = nil, onConnected: (() -> Void)? = nil) {
+    init(initialAddress: String = "", isAdding: Bool = false, onCancel: (() -> Void)? = nil, onConnected: (() -> Void)? = nil) {
         _model = State(initialValue: ConnectModel(address: initialAddress))
+        self.isAdding = isAdding
         self.onCancel = onCancel
         self.onConnected = onConnected
     }
@@ -44,6 +47,8 @@ struct ConnectView: View {
             // An iPad window draws its controls in the top-leading corner. The bar, empty here, keeps the
             // banner below them.
             .toolbar(DeviceLayout.isPad ? .visible : .automatic, for: .navigationBar)
+            .navigationTitle(isAdding ? Text("archives.add") : Text(verbatim: ""))
+            .navigationBarTitleDisplayMode(isAdding ? .inline : .automatic)
             .toolbar {
                 if let onCancel {
                     ToolbarItem(placement: .cancellationAction) {
@@ -66,9 +71,13 @@ struct ConnectView: View {
                 header
             }
             .listRowBackground(Color.clear)
+            if store.phase == .connect { SignOutNotice() }
             addressSection
             actionsSection
-            demoSection
+            if !isAdding {
+                SavedArchivesSection()
+                demoSection
+            }
             if model.needsServerSetup {
                 Section {
                     Link(destination: Self.accessDocs) {

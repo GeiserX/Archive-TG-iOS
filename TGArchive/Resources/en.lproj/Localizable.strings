@@ -27,6 +27,7 @@
 "session.error.busy" = "Already signing in.";
 "session.error.wrongCredentials" = "Wrong username or password.";
 "session.error.invalidLink" = "This link is invalid, revoked or expired. Paste the whole link, or ask for a new one.";
+"session.error.notSaved" = "This device couldn't save the new login, so it was not opened. Try again.";
 "session.error.otherServer" = "This link is for another server. Tap Other Server and paste the link there.";
 
 /* The error banner (ErrorBanner). */
@@ -73,7 +74,7 @@
 "signin.token.prompt" = "Share link or token";
 "signin.token.footer" = "Paste the whole link or only its token.";
 "signin.submit" = "Sign In";
-"signin.footer.oneSession" = "Archive TG keeps one login on this device. When you sign out, it asks your server to end that session.";
+"signin.footer.session" = "Archive TG keeps one session for each archive and asks its server to end it when you sign out.";
 "signin.notice.expired" = "Your session expired. Sign in again.";
 "signin.notice.localSignOut" = "Your server didn't confirm the sign-out, so your session there may still be active until it expires.";
 
@@ -114,11 +115,37 @@
 "settings.about" = "About";
 "settings.signOut" = "Sign Out";
 "settings.language.footer" = "Archive TG uses this device's language. To choose another one for this app, open the Settings app › Apps › Archive TG › Language. No Language there? First add a second one in General › Language & Region.";
-"settings.signOut.confirm.title" = "Sign out of this server?";
+"settings.signOut.confirm.title %@" = "Sign out of %@?";
 "settings.signOut.confirm.message" = "Archive TG asks your server to end its session and removes your login, its cache and temporary file copies from this device. Your server address and username stay to fill in next time. Files you saved elsewhere stay where you saved them.";
 "settings.disconnect" = "Disconnect";
-"settings.disconnect.confirm.title" = "Disconnect from this server?";
+"settings.disconnect.confirm.title %@" = "Disconnect from %@?";
 "settings.disconnect.confirm.message" = "Archive TG removes its cache and temporary file copies from this device. Your server address stays to fill in next time. Files you saved elsewhere stay where you saved them.";
+
+/* The saved archives: the list, the switch and signing out of more than the open one. */
+"archives.title" = "Your archives";
+"archives.add" = "Add Archive";
+"archives.switch" = "Switch Archive";
+"archives.switch.open %@" = "Switch archive. Open now: %@";
+"archives.none" = "No archive is open. Choose one.";
+"archives.state.open" = "Open";
+"archives.state.signInAgain" = "Sign in again";
+"archives.unreadable %lld" = "Archive %lld";
+"archives.unreadable.detail" = "This device can't read this login now.";
+"archives.unreadable.title" = "This archive can't be opened now";
+"archives.unreadable.message" = "This device didn't give the app the saved login. Nothing was signed out. Try again in a moment.";
+"archives.added %@" = "Added %@";
+"archives.remove" = "Remove from Your Archives";
+"archives.signOut.link.message" = "Archive TG asks your server to end its session and removes this login, its cache and temporary file copies from this device. Files you saved elsewhere stay where you saved them.";
+"archives.signOut.row.message" = "Archive TG asks its server to end the session and removes this login from this device.";
+"archives.disconnect.row.message" = "Archive TG removes this archive from the list on this device.";
+"archives.signOut.othersStay" = "Your other archives stay.";
+"archives.signOutOfAll" = "Sign Out of All";
+"archives.signOutOfAll.title %lld" = "Sign out of all %lld archives?";
+"archives.signOutOfAll.message" = "Archive TG asks each server to end its session and removes every login, the last server address and username, the cache and temporary file copies from this device. Files you saved elsewhere stay where you saved them.";
+"archives.signOutOfAll.failed.title" = "Nothing was signed out";
+"archives.signOutOfAll.failed.message" = "This device couldn't save the change. Try again.";
+"archives.unconfirmed %@" = "The servers of these archives didn't confirm the sign-out, so your sessions there may still be active until they expire: %@";
+"archives.unconfirmed.one %@" = "The server of this archive didn't confirm the sign-out, so your session there may still be active until it expires: %@";
 
 /* About. */
 "about.title" = "About";

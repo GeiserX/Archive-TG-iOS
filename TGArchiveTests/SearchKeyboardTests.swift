@@ -66,6 +66,35 @@ struct SearchKeyboardTests {
         }
     }
 
+    /// Runs `serve` as the run loop serves a touch that waits: in its next pass, before the main queue.
+    private static func asWaitingTouch(_ serve: @escaping @MainActor () -> Void) {
+        final class Touch {
+            let serve: @MainActor () -> Void
+            var source: CFRunLoopSource?
+            init(_ serve: @escaping @MainActor () -> Void) { self.serve = serve }
+        }
+        let touch = Touch(serve)
+        var context = CFRunLoopSourceContext()
+        context.info = Unmanaged.passRetained(touch).toOpaque()
+        context.perform = { info in
+            guard let info else { return }
+            let touch = Unmanaged<Touch>.fromOpaque(info).takeRetainedValue()
+            CFRunLoopSourceInvalidate(touch.source)
+            MainActor.assumeIsolated { touch.serve() }
+        }
+        let source = CFRunLoopSourceCreate(nil, 0, &context)
+        touch.source = source
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CFRunLoopSourceSignal(source)
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+    }
+
+    /// A tap in the field, and a letter.
+    private static func type(in field: UITextField) {
+        #expect(field.becomeFirstResponder())
+        field.insertText("a")
+    }
+
     /// The Chats tab's server: three chats and a forum's topics, two archived chats, and the search by title.
     nonisolated private static func chats(_ request: MockServer.Recorded) -> MockServer.Response {
         switch request.path {
@@ -340,15 +369,23 @@ struct SearchKeyboardTests {
         try await Task.sleep(for: .milliseconds(500))
         #expect(field.isFirstResponder, "a new part of the screen closed the keyboard")
 
-        for _ in 0..<3 {
+        for turn in 1...3 {
             tabs.selection = 1
             #expect(await screen.wait { _ in field.window == nil })
-            tabs.selection = 0
-            #expect(await screen.wait { _ in field.window != nil })
-            // At the first turn in which a tap could land.
-            await withCheckedContinuation { turn in DispatchQueue.main.async { turn.resume() } }
-            #expect(field.becomeFirstResponder())
-            field.insertText("a")
+            // iOS gives the field its focus back with its window. The earliest tap is one that waited for that. The first return
+            // can have a transition that ends later, on a slow machine many turns later.
+            var typed = false
+            let token = NotificationCenter.default.addObserver(
+                forName: UITextField.textDidBeginEditingNotification, object: field, queue: nil) { _ in
+                    MainActor.assumeIsolated {
+                        guard !typed else { return }
+                        typed = true
+                        Self.asWaitingTouch { Self.type(in: field) }
+                    }
+                }
+            defer { NotificationCenter.default.removeObserver(token) }
+            Self.asWaitingTouch { tabs.selection = 0 }
+            #expect(await screen.wait { _ in typed && field.text?.count == turn }, "iOS no longer gives this field the focus back")
             try await Task.sleep(for: .milliseconds(500))
             #expect(field.isFirstResponder, "the return to the tab closed the keyboard while the person typed")
         }

@@ -3,18 +3,6 @@ import Synchronization
 import Testing
 @testable import TGArchive
 
-/// The Keychain's stand-in: one slot in memory.
-final class MemoryVault: SessionVault {
-    private let slot: Mutex<StoredSession?>
-
-    init(_ session: StoredSession? = nil) { slot = Mutex(session) }
-
-    var stored: StoredSession? { slot.withLock { $0 } }
-    func load() throws -> StoredSession? { slot.withLock { $0 } }
-    func save(_ session: StoredSession) throws { slot.withLock { $0 = session } }
-    func delete() throws { slot.withLock { $0 = nil } }
-}
-
 /// Counts the runs of a wipe step.
 @MainActor
 final class Counter {
@@ -92,7 +80,7 @@ struct SessionStoreTests {
         let store = store()
         try await store.connect("\(server.address.baseURL.absoluteString)/#token=demo-share-link-not-a-secret")
         #expect(store.phase == .signIn(server.address, prefilledToken: "demo-share-link-not-a-secret", reason: nil))
-        #expect(store.lastServer == server.address.baseURL.absoluteString)
+        #expect(store.lastServer == nil, "nobody has signed in there yet")
         #expect(server.requests.map(\.path) == ["/api/auth/check"])
         #expect(server.requests.first?.cookie == nil)
     }
@@ -173,19 +161,20 @@ struct SessionStoreTests {
         #expect(body == ["token": "demo-share-link-not-a-secret"])
     }
 
-    @Test("Signing in while signed in ends the old server session first")
+    @Test("R7: signing in again as the same person replaces the login, and only then ends the old server session")
     func signInWhileSignedIn() async throws {
-        let server = MockServer(handler: Self.archive())
+        let server = MockServer(handler: Self.archive(role: "viewer", username: "family"))
         try vault.save(stored(server))
         let store = store()
         await store.restore()
         _ = try readySession(store)
 
-        try await store.signIn(username: "admin", password: "pw")
-        let paths = server.requests.map(\.path)
-        #expect(paths == ["/api/auth/check", "/api/logout", "/api/login", "/api/auth/check"])
-        #expect(server.requests[1].cookie == "viewer_auth=old-session")
+        try await store.signIn(username: "family", password: "pw")
         #expect(try readySession(store).stored.cookie == "new-session")
+        try await waitFor { server.requests(to: "/api/logout").count == 1 }
+        #expect(server.requests.map(\.path) == ["/api/auth/check", "/api/login", "/api/auth/check", "/api/logout"])
+        #expect(server.requests.last?.cookie == "viewer_auth=old-session")
+        #expect(vault.records.count == 1 && store.archives.count == 1)
     }
 
     @Test("Wrong credentials: one request, the error, and no session")
@@ -221,20 +210,20 @@ struct SessionStoreTests {
         #expect(SessionError.invalidLink.message != SessionError.wrongCredentials.message)
     }
 
-    @Test("Connecting to another server while signed in ends the old session there first")
+    @Test("R6: connecting to another server while an archive is open leaves that one as it is")
     func connectWhileSignedIn() async throws {
         let old = MockServer(handler: Self.archive())
         let new = MockServer(handler: Self.archive())
         try vault.save(stored(old))
         let store = store()
         await store.restore()
-        _ = try readySession(store)
+        let open = try readySession(store)
 
         try await store.connect(new.address.baseURL.absoluteString)
-        #expect(store.phase == .signIn(new.address, prefilledToken: nil, reason: nil))
-        #expect(old.requests.map(\.path) == ["/api/auth/check", "/api/logout"])
-        #expect(old.requests.last?.cookie == "viewer_auth=old-session")
-        #expect(vault.stored == nil)
+        #expect(store.adding == .signIn(new.address, prefilledToken: nil, reason: nil, row: nil))
+        #expect(store.phase == .ready(open) && !open.client.hasEnded)
+        #expect(old.requests.map(\.path) == ["/api/auth/check"])
+        #expect(vault.stored?.cookie == "old-session")
         #expect(new.requests.map(\.path) == ["/api/auth/check"])
     }
 
@@ -271,17 +260,38 @@ struct SessionStoreTests {
         #expect(server.requests(to: "/api/login").count == 1)
     }
 
+    /// Asks for a login at first. The login answers with a message and no cookie, and `check` is what the check says after it.
+    private func withoutCookie(then check: MockServer.Response) -> MockServer {
+        let hasLogin = MockServer.Gate()
+        return MockServer { request in
+            if request.path == "/api/login" {
+                hasLogin.open()
+                return .json(#"{"success": true, "message": "Anonymous viewer access is enabled"}"#)
+            }
+            return hasLogin.isOpen ? check : .json(#"{"authenticated": false, "auth_required": true}"#)
+        }
+    }
+
     @Test("A login answer with a message and no cookie means anonymous mode")
     func loginOnAnonymousServer() async throws {
-        let server = MockServer { request in
-            request.path == "/api/login"
-                ? .json(#"{"success": true, "message": "Anonymous viewer access is enabled"}"#)
-                : .json(#"{"authenticated": false, "auth_required": true}"#)
-        }
+        let server = withoutCookie(then: .json(#"{"authenticated": false, "auth_required": false}"#))
         let store = store()
         try await store.connect(server.address.baseURL.absoluteString)
         try await store.signIn(username: "a", password: "b")
         #expect(try readySession(store).stored.role == .anonymous)
+    }
+
+    @Test("A login answer without a cookie from a server that still asks for a login fails and saves nothing",
+          arguments: [MockServer.Response.json(#"{"authenticated": false, "auth_required": true}"#), .json("{}", status: 401)])
+    func loginWithoutCookie(check: MockServer.Response) async throws {
+        let server = withoutCookie(then: check)
+        let store = store()
+        try await store.connect(server.address.baseURL.absoluteString)
+        await #expect(throws: SessionError.api(.decoding("no session cookie in the sign-in answer"))) {
+            try await store.signIn(username: "a", password: "b")
+        }
+        #expect(store.phase == .signIn(server.address, prefilledToken: nil, reason: nil))
+        #expect(vault.stored == nil && store.archives.isEmpty)
     }
 
     // MARK: Launch
@@ -302,7 +312,7 @@ struct SessionStoreTests {
         await store.restore()
         #expect(store.phase == .signIn(server.address, prefilledToken: nil, reason: .expired))
         #expect(server.requests.isEmpty)
-        #expect(vault.stored == nil)
+        #expect(vault.stored != nil && vault.stored?.cookie == nil, "the dead cookie is kept")
     }
 
     @Test("Launch shows the archive at once and checks the session behind it")
@@ -325,7 +335,7 @@ struct SessionStoreTests {
         let store = store()
         await store.restore()
         #expect(store.phase == .signIn(server.address, prefilledToken: nil, reason: .ended))
-        #expect(vault.stored == nil)
+        #expect(vault.stored != nil && vault.stored?.cookie == nil)
     }
 
     @Test("Launch offline keeps the session and reports the problem")
@@ -352,8 +362,9 @@ struct SessionStoreTests {
         #expect(server.requests.first?.cookie == "viewer_auth=old-session")
         #expect(defaults.bool(forKey: "installMarker"))
 
-        // The marker is written once: the next launch keeps what is stored.
-        try vault.save(stored(server))
+        // The marker is written once: the next launch keeps what this install has saved.
+        try vault.save(stored(server), as: "id")
+        ArchiveList(ids: ["id"]).write(to: defaults)
         await SessionStore(vault: vault, defaults: defaults, configuration: MockServer.configuration(), cache: cache,
                            files: FakeArchive.files())
             .restore()
@@ -443,7 +454,7 @@ struct SessionStoreTests {
         }
         #expect(store.phase == .signIn(server.address, prefilledToken: nil, reason: .ended))
         #expect(wipes.count == 1)
-        #expect(vault.stored == nil)
+        #expect(vault.stored != nil && vault.stored?.cookie == nil)
         #expect(server.requests(to: "/api/logout").isEmpty)
     }
 

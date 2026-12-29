@@ -17,19 +17,20 @@ struct PlayerFactoryTests {
         return APIClient(server: server, cookie: cookie, configuration: .ephemeral)
     }
 
-    @Test("The cookie carries the session for the server's host and path /, not Secure over plain http")
+    @Test("The cookie carries the session for the server's host, port and path, not Secure over plain http")
     func cookieOverHTTP() throws {
-        let cookie = try #require(PlayerFactory.cookie(for: client("http://192.168.1.20:8000/archive", cookie: "abc.123")))
+        let cookie = try #require(PlayerFactory.cookies(for: client("http://192.168.1.20:8000/archive", cookie: "abc.123")).first)
         #expect(cookie.name == "viewer_auth")
         #expect(cookie.value == "abc.123")
         #expect(cookie.domain == "192.168.1.20")
-        #expect(cookie.path == "/")
+        #expect(cookie.path == "/archive")
+        #expect(cookie.portList == [8000])
         #expect(!cookie.isSecure)
     }
 
     @Test("Over https the cookie is Secure")
     func cookieOverHTTPS() throws {
-        let cookie = try #require(PlayerFactory.cookie(for: client("https://archive.example.org", cookie: "v")))
+        let cookie = try #require(PlayerFactory.cookies(for: client("https://archive.example.org", cookie: "v")).first)
         #expect(cookie.domain == "archive.example.org")
         #expect(cookie.isSecure)
     }
@@ -37,7 +38,7 @@ struct PlayerFactoryTests {
     @Test("An anonymous server gets no cookie and no asset options")
     func anonymous() throws {
         let anonymous = try client("https://archive.example.org", cookie: nil)
-        #expect(PlayerFactory.cookie(for: anonymous) == nil)
+        #expect(PlayerFactory.cookies(for: anonymous).isEmpty)
         #expect(PlayerFactory.options(for: anonymous).isEmpty)
     }
 
@@ -131,7 +132,7 @@ struct AudioPlaybackTests {
     }
 
     /// Never sounds, and still says it plays when its item ends, as the system's player can.
-    private final class SilentPlayer: AVPlayer, @unchecked Sendable {
+    private final class SilentPlayer: QuietPlayer, @unchecked Sendable {
         var plays = 0
         var seeks: [CMTime] = []
         override var timeControlStatus: AVPlayer.TimeControlStatus { .playing }

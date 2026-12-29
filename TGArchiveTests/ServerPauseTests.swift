@@ -269,7 +269,7 @@ struct ServerPauseTests {
         try await waitFor { store.isSigningIn }
         check.open()
         await launch.value
-        #expect(store.connectionProblem?.retryAt != nil)
+        #expect(store.connectionProblem == nil, "R3: the warning of an archive that was left")
         logout.open()
         await leaving.value
         await #expect(throws: SessionError.self) { try await signIn.value }

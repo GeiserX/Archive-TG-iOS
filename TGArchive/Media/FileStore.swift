@@ -32,6 +32,7 @@ struct FileStore: Sendable {
         let request = client.request(for: endpoint)
         let temporary: URL
         let response: URLResponse
+        if client.hasEnded { throw .failed(.transport(.cancelled)) }
         do {
             (temporary, response) = try await client.urlSession.download(for: request)
         } catch {
@@ -68,16 +69,20 @@ struct FileStore: Sendable {
         if let failure { throw failure }
     }
 
-    /// Deletes every downloaded file.
-    func wipe() {
-        hold { _ = try? FileManager.default.removeItem(at: root) }
+    /// Deletes every downloaded file. False when one is still there.
+    @discardableResult
+    func wipe() -> Bool {
+        hold {
+            try? FileManager.default.removeItem(at: root)
+            return !FileManager.default.fileExists(atPath: root.path(percentEncoded: false))
+        }
     }
 
     /// Nothing is put in its place and nothing is wiped meanwhile.
     func hold<Result: Sendable>(_ work: @Sendable () -> Result) -> Result { lock.withLock(work) }
 
     /// The same, off the main actor: many files take a while.
-    @concurrent func clear() async { wipe() }
+    @discardableResult @concurrent func clear() async -> Bool { wipe() }
 
     /// The last path component without separators, or nil when nothing is left. Dots and spaces at the start go
     /// together: a name like ` ..` would otherwise end up as the folder above, which a download replaces. A long name
