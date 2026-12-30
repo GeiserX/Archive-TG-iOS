@@ -708,6 +708,51 @@ struct ArchivesTests {
         }
     }
 
+    @Test("R8: with others left, nothing of a signed-out archive stays to fill in, open or not, nor after a launch")
+    func signOutForgets() async throws {
+        for isOpen in [true, false] {
+            let phone = two()
+            phone.defaults.set(home.url, forKey: "lastServer")
+            phone.defaults.set("ana", forKey: "lastUsername")
+            let store = await phone.launch()
+            if !isOpen { await store.sessionEnded() }
+            await store.signOut("id-0")
+            #expect(store.names == ["ben"])
+            #expect(phone.defaults.string(forKey: "lastServer") == nil && phone.defaults.string(forKey: "lastUsername") == nil)
+        }
+        // An older version left them, or the app was closed in the middle.
+        let phone = Phone([work.saved("ben")], open: nil)
+        phone.defaults.set(home.url, forKey: "lastServer")
+        phone.defaults.set("ana", forKey: "lastUsername")
+        phone.vault.refuse([.load])
+        _ = await phone.launch()
+        #expect(phone.defaults.string(forKey: "lastServer") == home.url, "it can be of the one that cannot be read")
+        phone.vault.refuse([])
+        _ = await phone.launch()
+        #expect(phone.defaults.string(forKey: "lastServer") == nil && phone.defaults.string(forKey: "lastUsername") == nil)
+    }
+
+    @Test("R8: what an archive that is left fills in stays, and so does that of the last one")
+    func signOutKeeps() async throws {
+        // Another row goes, and the open one keeps its name as it was typed.
+        let phone = two()
+        let store = await phone.launch()
+        phone.defaults.set("Ana", forKey: "lastUsername")
+        await store.signOut("id-1")
+        #expect(store.lastServer == home.url && store.lastUsername == "Ana")
+        // The last one.
+        await store.signOut()
+        #expect(store.lastServer == home.url && store.lastUsername == "Ana")
+        #expect(await phone.launch().lastUsername == "Ana")
+
+        // Two logins on one server: the address is still in use, the name is not.
+        let other = Phone([home.saved("cleo"), home.saved("dora")])
+        let next = await other.launch()
+        #expect(next.lastUsername == "cleo")
+        await next.signOut()
+        #expect(next.lastServer == home.url && next.lastUsername == nil)
+    }
+
     // MARK: - R9, signing out of all
 
     @Test("R9: Sign Out of All ends each one; dead servers hold up nobody and all are named")
@@ -979,6 +1024,25 @@ struct ArchivesTests {
         }
         #expect(await screen.wait { _ in rows().count == 2 }, "\(rows())")
         #expect(rows().allSatisfy { ($0.accessibilityCustomActions ?? []).isEmpty })
+    }
+
+    @Test("The button on Chats shows a name of ten letters whole, and a long one ends inside the bar")
+    func switcherName() async throws {
+        for (name, isWhole) in [("marinaclub", true), (String(repeating: "marinaclub", count: 8), false)] {
+            let phone = Phone([home.saved(name), work.saved("ben")])
+            let store = await phone.launch()
+            let screen = try HostedScreen(ChatListView(session: try #require(store.open)).environment(store))
+            func button() -> CGRect? {
+                screen.element { $0 == String(localized: "archives.switch.open \(name)") }?.accessibilityFrame
+            }
+            #expect(await screen.waitUntilItStays { _ in button().map { $0.width > 0 } ?? false }, "no button")
+            let frame = try #require(button())
+            let font = UIFont.preferredFont(forTextStyle: .subheadline)
+            let words = (name as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: font.pointSize, weight: .semibold)]).width
+            if isWhole { #expect(frame.width >= words + 8, "\(frame) for \(words) points of name") }
+            #expect(frame.minX >= 0 && frame.maxX <= screen.window.bounds.width - 16, "\(frame)")
+            #expect(isWhole || frame.width > 200, "a long name does not use the free width: \(frame)")
+        }
     }
 
     @Test("A long mark on the button leaves the name whole, and a short one stays whole", arguments: [

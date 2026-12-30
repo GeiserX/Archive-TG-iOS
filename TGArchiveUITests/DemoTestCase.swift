@@ -146,7 +146,8 @@ class DemoTestCase: XCTestCase {
         // Without the port when it is the scheme's own, as the app shows it.
         let port = url?.port.flatMap { $0 == (url?.scheme == "https" ? 443 : 80) ? nil : String($0) }
         let shown = [url?.host(), port].compactMap(\.self).joined(separator: ":")
-        XCTAssertEqual(element("signin.server").label, shown, file: file, line: line)
+        XCTAssertEqual(element("signin.server").label, (url?.scheme == "https" ? "" : "http://") + shown, file: file, line: line)
+        XCTAssertEqual(element("signin.server.notEncrypted").exists, url?.scheme != "https", file: file, line: line)
     }
 
     /// Signs in with a username and password and fails unless the archive opens.
@@ -173,8 +174,9 @@ class DemoTestCase: XCTestCase {
         XCTAssertTrue(submit.isEnabled, "the sign-in button is disabled", file: file, line: line)
         submit.tap()
         let banner = element("banner.message")
-        // In the add flow the tabs of the open archive can still be found under it.
-        let deadline = Date().addingTimeInterval(20)
+        // In the add flow the tabs of the open archive can still be found under it. A slow CI machine once needed more than
+        // 20 s. A sign-in that the app gives up on shows its banner, which ends the wait at once.
+        let deadline = Date().addingTimeInterval(60)
         while (submit.exists || !tab(2).exists) && !banner.exists && Date() < deadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         }
@@ -252,11 +254,19 @@ class DemoTestCase: XCTestCase {
     @discardableResult
     func scrollThread(downUntil target: XCUIElement, attempts: Int = 20) -> Bool {
         var left = attempts
-        while !(target.exists && target.isHittable) && left > 0 {
+        while !isOnScreen(target) && left > 0 {
             app.scrollViews.firstMatch.swipeDown()
             left -= 1
         }
-        return target.exists && target.isHittable
+        return isOnScreen(target)
+    }
+
+    /// Whether a tap would reach the element. For one far off the screen XCTest can fail the test on `isHittable` itself,
+    /// with "Activation point invalid", so its frame is asked first.
+    func isOnScreen(_ target: XCUIElement) -> Bool {
+        guard target.exists else { return false }
+        let frame = target.frame
+        return !frame.isEmpty && app.windows.firstMatch.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) && target.isHittable
     }
 
     /// Scrolls an open thread up until the oldest message stays first: no older page comes any more. Returns the
@@ -423,24 +433,26 @@ extension XCUIApplication {
             signOutOfAll(file: file, line: line)
             return true
         }
-        // The floating tab bar can cover the middle of the row: tap its leading end.
-        signOut.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.4)).tap()
+        XCTAssertTrue(UIDevice.current.userInterfaceIdiom == .pad || signOut.frame.maxY <= settingsTab.frame.minY,
+                      "the tabs cover Sign Out", file: file, line: line)
+        signOut.tap()
         let confirm = buttons.matching(identifier: "settings.signOut.confirm").firstMatch
         guard confirm.waitForExistence(timeout: 10) else {
             XCTFail("no sign-out confirmation", file: file, line: line)
             return false
         }
-        // An iPad asks in a popover that points at the Sign Out row, never in one over the tabs.
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            XCTAssertFalse(confirm.frame.intersects(settingsTab.frame), "the sign-out question covers the tabs",
-                           file: file, line: line)
-            XCTAssertLessThan(abs(confirm.frame.midY - signOut.frame.midY), 300,
-                              "the sign-out question at \(confirm.frame) is far from its row at \(signOut.frame)",
-                              file: file, line: line)
-        }
+        checkQuestion(file: file, line: line)
         confirm.tap()
         XCTAssertTrue(submit.waitForExistence(timeout: 20), "sign-out did not finish", file: file, line: line)
         return true
+    }
+
+    /// A question before a sign-out stands in the middle of the screen, with a Cancel to see.
+    private func checkQuestion(file: StaticString, line: UInt) {
+        let question = alerts.firstMatch
+        XCTAssertTrue(question.buttons["Cancel"].exists || question.buttons["Cancelar"].exists, "no Cancel", file: file, line: line)
+        XCTAssertEqual(question.frame.midX, windows.firstMatch.frame.midX, accuracy: 2, "the question is off-centre",
+                       file: file, line: line)
     }
 
     /// Sign Out of All, on the screen that shows it, up to the connect screen.
@@ -450,6 +462,7 @@ extension XCUIApplication {
         button.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.4)).tap()
         let confirm = buttons.matching(identifier: "archives.signOutOfAll.confirm").firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 10), "no question before Sign Out of All", file: file, line: line)
+        checkQuestion(file: file, line: line)
         confirm.tap()
         XCTAssertTrue(descendants(matching: .any)["connect.address"].firstMatch.waitForExistence(timeout: 20),
                       "Sign Out of All did not lead to the connect screen", file: file, line: line)

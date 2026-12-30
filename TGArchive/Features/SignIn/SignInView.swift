@@ -127,13 +127,19 @@ struct SignInView: View {
 
             Section {
                 LabeledContent {
-                    Text(verbatim: server.hostAndPort)
+                    Text(verbatim: server.shown)
                         .accessibilityIdentifier("signin.server")
                 } label: {
                     Text("signin.server")
                 }
             } footer: {
-                Text("signin.server.footer")
+                VStack(alignment: .leading, spacing: 4) {
+                    if !server.isHTTPS {
+                        Text("signin.server.notEncrypted")
+                            .accessibilityIdentifier("signin.server.notEncrypted")
+                    }
+                    Text("signin.server.footer")
+                }
             }
 
             Section {
@@ -313,12 +319,8 @@ struct SignInView: View {
 
     /// Why the user is here, when it is not their own choice.
     private var notice: String? {
-        switch reason {
-        case .expired: return String(localized: "signin.notice.expired")
-        case .ended: return String(localized: "api.error.unauthorized")
-        case nil:
-            return isAfterItsSignOut ? String(localized: "signin.notice.localSignOut") : nil
-        }
+        if let reason { return reason.notice(for: row?.login?.role) }
+        return isAfterItsSignOut ? String(localized: "signin.notice.localSignOut") : nil
     }
 
     /// Only this server did not confirm the last sign-out, and the screen has no other reason to show.
@@ -339,6 +341,19 @@ struct SignInView: View {
         focus = nil
         Task { @MainActor in
             await model.submit(using: store)
+        }
+    }
+}
+
+extension EndReason {
+    /// What the sign-in screen says for a login of this kind. Only a share link can have been revoked.
+    func notice(for role: StoredSession.Role?) -> String {
+        switch (self, role) {
+        case (.expired, _): String(localized: "signin.notice.expired")
+        case (.ended, .master), (.ended, .viewer): String(localized: "signin.notice.ended.account")
+        case (.ended, .token): String(localized: "signin.notice.ended.link")
+        case (.ended, .anonymous): String(localized: "signin.notice.ended.open")
+        case (.ended, nil): String(localized: "api.error.unauthorized")
         }
     }
 }

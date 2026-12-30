@@ -140,6 +140,7 @@ final class ArchivesTests: DemoTestCase {
         signOut.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.4)).tap()
         XCTAssertTrue(app.buttons["settings.signOut.confirm"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertTrue(elements(containing: "Your other archives stay").firstMatch.exists)
+        XCTAssertFalse(elements(containing: "next time").firstMatch.exists, "Add Archive opens empty while others are left")
         app.buttons["settings.signOut.confirm"].firstMatch.tap()
 
         // The list, and no archive by itself, also after a relaunch.
@@ -147,6 +148,8 @@ final class ArchivesTests: DemoTestCase {
             XCTAssertTrue(row(firstHost).waitForExistence(timeout: 20), "the archives that are left do not show")
             XCTAssertEqual(rows.count, 1)
             XCTAssertFalse(tab(2).exists, "an archive opened by itself")
+            XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == 'Your archives'")).count, 1,
+                           "the page names itself more than once")
             app.launch()
         }
         XCTAssertTrue(row(firstHost).waitForExistence(timeout: 20))

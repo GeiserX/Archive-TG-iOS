@@ -62,6 +62,7 @@
 "signin.changeServer" = "Other Server";
 "signin.server" = "Server";
 "signin.server.footer" = "Your password or link goes only to this server.";
+"signin.server.notEncrypted" = "The connection to this server is not encrypted.";
 "signin.method" = "Sign in with";
 "signin.method.account" = "Account";
 "signin.method.link" = "Share link";
@@ -76,6 +77,9 @@
 "signin.submit" = "Sign In";
 "signin.footer.session" = "Archive TG keeps one session for each archive and asks its server to end it when you sign out.";
 "signin.notice.expired" = "Your session expired. Sign in again.";
+"signin.notice.ended.account" = "Your session on this server ended. It may have expired or been signed out elsewhere. Sign in again.";
+"signin.notice.ended.link" = "Your session on this server ended. The share link may have expired or been revoked. Paste it again, or ask for a new one.";
+"signin.notice.ended.open" = "This archive used to open without a login. If your server asks for one now, sign in.";
 "signin.notice.localSignOut" = "Your server didn't confirm the sign-out, so your session there may still be active until it expires.";
 
 /* Tabs. */
@@ -136,6 +140,7 @@
 "archives.added %@" = "Added %@";
 "archives.remove" = "Remove from Your Archives";
 "archives.signOut.link.message" = "Archive TG asks your server to end its session and removes this login, its cache and temporary file copies from this device. Files you saved elsewhere stay where you saved them.";
+"archives.disconnect.message" = "Archive TG removes this archive, its cache and temporary file copies from this device. Files you saved elsewhere stay where you saved them.";
 "archives.signOut.row.message" = "Archive TG asks its server to end the session and removes this login from this device.";
 "archives.disconnect.row.message" = "Archive TG removes this archive from the list on this device.";
 "archives.signOut.othersStay" = "Your other archives stay.";

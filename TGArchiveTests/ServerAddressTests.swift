@@ -36,7 +36,8 @@ struct ServerAddressTests {
     }
 
     @Test("Rejected input", arguments: ["", "   ", "ftp://example.com", "https://", "http:///path", "two words.com",
-                                        "mailto:someone@example.com://x"])
+                                        "mailto:someone@example.com://x",
+                                        "http:", "https:", " HTTP: ", "http:/", "http:/archive.example.com", "https:archive.example.com"])
     func rejected(_ text: String) {
         #expect(ServerAddress.parse(text) == nil)
     }

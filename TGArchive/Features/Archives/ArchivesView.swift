@@ -33,7 +33,8 @@ struct ArchivesView: View {
                 Section { SignOutOfAllButton() }
             }
             .readableContentWidth()
-            .navigationTitle(Text("archives.title"))
+            // One title: with the bar's own over the one in the form, the page named itself twice.
+            .navigationTitle(titleIsInForm ? Text(verbatim: "") : Text("archives.title"))
             .navigationBarTitleDisplayMode(titleIsInForm ? .inline : .automatic)
             .accessibilityIdentifier("archives.list")
         }
@@ -42,19 +43,19 @@ struct ArchivesView: View {
 
 /// The list over the Chats screen, to switch in two taps.
 struct ArchiveSwitcher: View {
+    /// The free width of the bar.
+    let room: CGFloat
     @Environment(SessionStore.self) private var store
     @State private var isPresented = false
     /// What the user chose. It runs once the sheet has gone: the add flow cannot come up over it.
     @State private var choice: Choice?
-    @ScaledMetric(relativeTo: .subheadline) private var width: CGFloat = 170
 
     private enum Choice { case open(String), add }
 
     var body: some View {
         if let id = store.openArchive, let text = ArchiveText.all(store.archives)[id] {
             Button { isPresented = true } label: {
-                SwitcherLabel(text: text)
-                    .frame(maxWidth: min(width, 240))
+                NoWider(width: room) { SwitcherLabel(text: text) }
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
             }
@@ -97,6 +98,20 @@ struct ArchiveSwitcher: View {
         case .add: store.startAdding()
         case nil: break
         }
+    }
+}
+
+/// Offers its content no more than `width`, also when the bar asks for the ideal width. That one is the least that a name
+/// can be read in, so it cut every name to a few letters. The button stays as narrow as its words.
+private struct NoWider: Layout {
+    let width: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(ProposedViewSize(width: min(proposal.width ?? width, width), height: proposal.height)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 

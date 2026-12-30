@@ -929,7 +929,7 @@ struct ArchiveRacesTests {
         await store.signOut()
         await store.open("id-1")
         #expect(store.phase == .signIn(work.address, prefilledToken: nil, reason: .expired))
-        #expect(store.lastUsername(on: work.address) == nil && store.lastUsername(on: home.address) == "ana")
+        #expect(store.lastUsername(on: work.address) == nil)
     }
 
     @Test("R6: nothing can be typed or pasted into the form while a sign-in runs, and Cancel works", arguments: ["Hike-1", nil] as [String?])

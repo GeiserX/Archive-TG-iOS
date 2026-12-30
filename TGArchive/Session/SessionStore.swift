@@ -287,6 +287,9 @@ final class SessionStore {
         importOldLogin()
         if list.isRebuildDue { rebuild() } else { deleteUnlisted() }
         readRecords()
+        // What a sign-out left when the app was closed in the middle of it, or in an older version. A record that cannot be
+        // read now can be the one that it belongs to.
+        if list.ids.allSatisfy({ rows[$0]?.login != nil }) { forgetUnused() }
         await resume()
     }
 
@@ -994,7 +997,21 @@ final class SessionStore {
         }
         if written == .no { update(evenUnsaved: true, change) }
         rows[id] = nil
+        forgetUnused()
         return true
+    }
+
+    /// With archives left, only the address and the username of one of them are kept to fill in. After the last one they
+    /// stay for the next sign-in.
+    private func forgetUnused() {
+        guard !list.ids.isEmpty, defaults.string(forKey: Keys.lastServer) != nil else { return }
+        let there = list.ids.compactMap { rows[$0]?.login }.filter { isLast($0.server) }
+        if there.isEmpty { defaults.removeObject(forKey: Keys.lastServer) }
+        guard let name = defaults.string(forKey: Keys.lastUsername) else { return }
+        // It is kept as it was typed, and the server can write it in another case.
+        if !there.contains(where: { $0.accountName?.caseInsensitiveCompare(name) == .orderedSame }) {
+            defaults.removeObject(forKey: Keys.lastUsername)
+        }
     }
 
     /// Ends a saved login without opening it. Only its own server is asked, and only when there is a session to end.

@@ -28,8 +28,8 @@ The walkers were AI agents (Gemini and Codex) on iPhone and iPad simulators, wit
 
 | Findings | Blocker | Major | Minor | Cosmetic | Total |
 | --- | --- | --- | --- | --- | --- |
-| Fixed | 0 | 3 | 18 | 8 | 29 |
-| Open | 0 | 0 | 18 | 11 | 29 |
+| Fixed | 0 | 3 | 23 | 10 | 36 |
+| Open | 0 | 0 | 13 | 9 | 22 |
 | iOS and iPadOS | 0 | 0 | 3 | 0 | 3 |
 
 A blocker stops a basic job or shows a false status. A major finding needs a workaround from outside the app. With a minor finding, the job takes extra steps or a message confuses. A cosmetic finding has no effect on the job.
@@ -142,7 +142,7 @@ Two other starts ran in round 3 and are not scored walks of the app:
 
 ## Findings
 
-"Check" means that a separate agent repeated the problem outside a walk. "Tests" means that automated tests cover the fix, and that no walk has repeated the case. "Not repeated by a walk" means that neither a walk nor a test checks the changed text or screen. Findings 51 to 61 come from round 3, and rows 21, 22, 27, 48 and 50 were updated from round 3. That round made no fix.
+"Check" means that a separate agent repeated the problem outside a walk. "Tests" means that automated tests cover the fix, and that no walk has repeated the case. "Not repeated by a walk" means that neither a walk nor a test checks the changed text or screen. Findings 51 to 61 come from round 3, and rows 21, 22, 27, 48 and 50 were updated from round 3. That round made no fix. [#51](https://github.com/GeiserX/Archive-TG-iOS/pull/51), for version 0.4.1, fixed findings 22, 48, 51, 53, 55, 56 and 61 and parts of 57 and 60. No walk has repeated them on that version.
 
 | # | Severity | Finding | Seen in | State | Proof |
 | --- | --- | --- | --- | --- | --- |
@@ -167,7 +167,7 @@ Two other starts ran in round 3 and are not scored walks of the app:
 | 19 | minor | Return in the share link field did not sign in | i3, check | fixed, [#44](https://github.com/GeiserX/Archive-TG-iOS/pull/44) | tests |
 | 20 | minor | A swipe on the chat header moved the whole app window on an iPad | i5 | probably iPadOS | none |
 | 21 | minor | Nothing in the app says that its language follows the device | c4 | fixed, [#46](https://github.com/GeiserX/Archive-TG-iOS/pull/46) | The language instructions appeared in Settings in d1, d2 and d3. None of these walks changed the language |
-| 22 | minor | Sign Out is partly hidden or off-screen in Settings until you scroll | i1 to i4, c2, c4, c6, d1, d2, d3, check | open (fixed in [#46](https://github.com/GeiserX/Archive-TG-iOS/pull/46), back in 0.4.0) | re-walk: c2. Returned in round 3: clipped behind the tab bar on iPhone and at the bottom edge on an iPad on its side with one archive, and off-screen on iPhone with three archives. Visible on an upright iPad |
+| 22 | minor | Sign Out is partly hidden or off-screen in Settings until you scroll | i1 to i4, c2, c4, c6, d1, d2, d3, check | fixed, [#51](https://github.com/GeiserX/Archive-TG-iOS/pull/51) (fixed in [#46](https://github.com/GeiserX/Archive-TG-iOS/pull/46) before, back in 0.4.0) | tests: on an iPhone, Settings end above the tab bar. With several archives the row is still further down, after a scroll. No walk has repeated it |
 | 23 | minor | Settings moves when the archive figures arrive, and a tap lands on another row | c6 | fixed, [#46](https://github.com/GeiserX/Archive-TG-iOS/pull/46) | re-walk: c2 |
 | 24 | minor | The keyboard covers Continue | i2, i3, i4, c4, c6, c8 | fixed, [#46](https://github.com/GeiserX/Archive-TG-iOS/pull/46) | re-walk: c2 |
 | 25 | minor | Messages show through the chat header, and it hides the line you came for | c8 | fixed, [#46](https://github.com/GeiserX/Archive-TG-iOS/pull/46) | re-walk: c2 |
@@ -193,20 +193,20 @@ Two other starts ran in round 3 and are not scored walks of the app:
 | 45 | cosmetic | After you clear a field, the cursor is not in it | c4 | fixed, [#46](https://github.com/GeiserX/Archive-TG-iOS/pull/46) | tests |
 | 46 | cosmetic | "Jump to latest" covers words and times | c2, c4, c6, c8, check | fixed, [#46](https://github.com/GeiserX/Archive-TG-iOS/pull/46) | re-walk: c2 |
 | 47 | cosmetic | Search has two X buttons side by side | c4 | open | none |
-| 48 | cosmetic | The tab bar covers part of a row in Settings ("Messages" in 0.3.0, "About" with three archives on iPhone in 0.4.0, and a scrolled archive row on iPad) | c2 (re-walk), d2, d3, check | open | seen in d2 and d3, and in the check on iPhone with three archives |
+| 48 | cosmetic | The tab bar covers part of a row in Settings ("Messages" in 0.3.0, "About" with three archives on iPhone in 0.4.0, and a scrolled archive row on iPad) | c2 (re-walk), d2, d3, check | fixed, [#51](https://github.com/GeiserX/Archive-TG-iOS/pull/51) | tests on iPhone, and screenshots on iPad |
 | 49 | cosmetic | "Search chats" is missing in the chat list after a visit to Search | c2 | open | none |
 | 50 | cosmetic | The app icon is cut off at the top with the keyboard open on an address page (into the camera area on the first-run page in 0.3.0, and behind the "Add Archive" title bar in 0.4.0) | c2 (re-walk), d2, d3, check | open | repeated by the check in Add Archive on iPhone and an iPad on its side (not cut off on the first-run page on iPhone in 0.4.0) |
-| 51 | minor | The switch button on Chats shortens a ten-character user name to five letters with an ellipsis in the middle, even with free space in the bar, and it names no server | d2, d3, check | open | repeated by the check on iPhone and iPad, upright and on their side (4 of 4) |
+| 51 | minor | The switch button on Chats shortens a ten-character user name to five letters with an ellipsis in the middle, even with free space in the bar, and it names no server | d2, d3, check | fixed, [#51](https://github.com/GeiserX/Archive-TG-iOS/pull/51) | tests |
 | 52 | minor | Two logins on one server share the same main line in Switch Archive and Settings. Only the smaller grey line tells them apart | d2, d3, check | open | repeated by the check in Switch Archive and Settings on iPhone and iPad (4 of 4) |
-| 53 | minor | On an iPad, turning the device while reading a short chat that fits on the upright screen pushes the last messages out of view below the bottom edge until you scroll | check | open | The check reproduced this on both turns of the same short chat. Longer chats kept their place |
+| 53 | minor | On an iPad, turning the device while reading a short chat that fits on the upright screen pushes the last messages out of view below the bottom edge until you scroll | check | fixed, [#51](https://github.com/GeiserX/Archive-TG-iOS/pull/51) | tests, on four turns of a short chat |
 | 54 | minor | In Settings, "Sign Out" does not name which archive it means and sits directly above "Sign Out of All" in the same card. The question that follows names the right archive | d2, d3, check | open | repeated by the check on iPhone and iPad (2 of 2) |
-| 55 | minor | Three points in the sign-out questions. The explanation text is dim grey on dark grey (contrast 3.38:1 to 3.95:1, below 4.5:1). No Cancel button is visible, though tapping outside closes the dialog. The "Sign Out of All" question opens off-centre, overlapping its label on iPhone and shoved to the left edge on iPad | d1, d2, d3, check | open | repeated by the check across 6 dialogs on iPhone and iPad (6 of 6). Tapping outside closed every dialog |
-| 56 | minor | When other archives stay in the app, the sign-out question for the open archive says that your server address and user name stay to fill in next time, but Add Archive then opens with empty fields | d2, d3, check | open | d2 and d3 saw the text. The check opened Add Archive afterwards on iPhone and iPad and saw empty fields. For the last archive, the claim is true |
-| 57 | minor | Add Archive does not say that a second login on the same server keeps the first. While you type a password, the server address scrolls out of view in Add Archive on an iPad on its side, and in Sign In after a session ends on iPhone. Continue accepts "http:" alone and then shows an https error | d1, d2, d3, check | open | repeated by the check on iPhone and iPad (4 tries). On an upright iPad the server address stayed visible |
+| 55 | minor | Three points in the sign-out questions. The explanation text is dim grey on dark grey (contrast 3.38:1 to 3.95:1, below 4.5:1). No Cancel button is visible, though tapping outside closes the dialog. The "Sign Out of All" question opens off-centre, overlapping its label on iPhone and shoved to the left edge on iPad | d1, d2, d3, check | fixed, [#51](https://github.com/GeiserX/Archive-TG-iOS/pull/51) | tests, and screenshots in dark and light on iPhone and iPad |
+| 56 | minor | When other archives stay in the app, the sign-out question for the open archive says that your server address and user name stay to fill in next time, but Add Archive then opens with empty fields | d2, d3, check | fixed, [#51](https://github.com/GeiserX/Archive-TG-iOS/pull/51) | tests. With other archives left, the address and the user name are also removed from the settings of the app |
+| 57 | minor | Add Archive does not say that a second login on the same server keeps the first. While you type a password, the server address scrolls out of view in Add Archive on an iPad on its side, and in Sign In after a session ends on iPhone. Continue accepts "http:" alone and then shows an https error | d1, d2, d3, check | open. [#51](https://github.com/GeiserX/Archive-TG-iOS/pull/51) refuses "http:" as an address that is not complete | tests for "http:". The other two points are open |
 | 58 | cosmetic | When the server refused the connection, a tap on Retry in a chat briefly showed a spinner. The same error then remained. On iPhone, the chat list showed two identical error banners. The upper one stayed after Retry loaded the chats | check | open | The check saw the spinner on iPhone and iPad, and the two banners on iPhone |
 | 59 | cosmetic | Search says "every chat this login can see" and does not name the open archive | d3, check | open | repeated by the check on iPhone (with 1 and 3 archives) and iPad (3 of 3) |
-| 60 | minor | After a password login's session ends on the server, the sign-in screen still mentions a revoked link. On iPhone, the keyboard covers the list of other archives below until you scroll | d2, d3, check | open | repeated by the check on iPhone and iPad (2 of 2). Other archives stayed reachable without a password after scrolling on iPhone, and stayed visible above the keyboard on an upright iPad |
-| 61 | cosmetic | On an iPad, signing out of the open archive while others remain opens a page that shows "Your archives" twice | d3, check | open | repeated by the check on iPad upright and on its side (2 of 2). Not seen on iPhone |
+| 60 | minor | After a password login's session ends on the server, the sign-in screen still mentions a revoked link. On iPhone, the keyboard covers the list of other archives below until you scroll | d2, d3, check | open. [#51](https://github.com/GeiserX/Archive-TG-iOS/pull/51) names the right reason for each kind of login | tests for the reason. The keyboard still covers the list |
+| 61 | cosmetic | On an iPad, signing out of the open archive while others remain opens a page that shows "Your archives" twice | d3, check | fixed, [#51](https://github.com/GeiserX/Archive-TG-iOS/pull/51) | tests on iPhone and iPad |
 
 Noted in the walks of round 3, not repeated in the check and not counted:
 
@@ -259,10 +259,10 @@ These are wishes that the walks support. None of them is planned or promised. Ve
 - After the server recovered, one tap on Retry brought the chat back.
 - After an ended session, the app kept the address and the user name and said why it asked for the password. In d2, d3 and the check, only that archive asked for its password while the other saved archives kept working, including another login on the same server.
 - The app refused an untrusted certificate.
-- No walker saw a chat from an archive after signing out of that archive. A completed sign-out leaves no chat content in the app, and the check confirmed that the server ended the session for every kind of sign-out. Files that you saved outside the app stay on the device.
+- No walker saw a chat from an archive after signing out of that archive. A completed sign-out leaves no chat content of the signed-out archive in the app, and the check confirmed that the server ended the session for every kind of sign-out. Files that you saved outside the app stay on the device.
 - In d2, d3 and the check, the switch button, the check mark and the chats named the same archive after every switch.
 - In d2 and d3, the archive that was open came back after a new start, without a password.
-- Long and medium chats kept their place when the iPad turned in round 2, d3 and the separate check. A short chat that fit on the upright screen lost its last messages from view (finding 53).
+- Long and medium chats kept their place when the iPad turned in round 2, d3 and the separate check. A short chat that fit on the upright screen lost its last messages from view (finding 53, fixed in [#51](https://github.com/GeiserX/Archive-TG-iOS/pull/51)).
 
 ## Not verified
 

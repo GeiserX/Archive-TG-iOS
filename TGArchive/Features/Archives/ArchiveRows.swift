@@ -102,13 +102,13 @@ private struct ArchiveRow: View {
 }
 
 extension View {
-    /// Asks before `archive` is signed out, naming it. On a row or a button, not on a form: an iPad points at it.
+    /// Asks before `archive` is signed out, naming it.
     func signOutQuestion(about archive: SavedArchive?, name: String, isPresented: Binding<Bool>) -> some View {
         modifier(SignOutQuestion(archive: archive, name: name, isPresented: isPresented))
     }
 }
 
-private struct SignOutQuestion: ViewModifier {
+struct SignOutQuestion: ViewModifier {
     let archive: SavedArchive?
     let name: String
     @Binding var isPresented: Bool
@@ -117,10 +117,12 @@ private struct SignOutQuestion: ViewModifier {
     private var isOpenServer: Bool { archive?.isOpenServer == true }
 
     func body(content: Content) -> some View {
-        content.confirmationDialog(
+        // An alert, not a confirmation dialog: that one has no Cancel to see, dims its words and stands beside its row.
+        content.alert(
             isOpenServer ? Text("settings.disconnect.confirm.title \(name)") : Text("settings.signOut.confirm.title \(name)"),
-            isPresented: $isPresented, titleVisibility: .visible
+            isPresented: $isPresented
         ) {
+            Button("common.cancel", role: .cancel) {}
             Button(role: .destructive) {
                 guard let archive else { return }
                 Task { @MainActor in await store.signOut(archive.id) }
@@ -134,15 +136,22 @@ private struct SignOutQuestion: ViewModifier {
     }
 
     private var message: String {
-        let isOpen = archive.map { store.openArchive == $0.id } ?? false
-        let what = switch (archive?.login?.role, isOpen) {
+        Self.message(role: archive?.login?.role, isOpen: archive.map { store.openArchive == $0.id } ?? false,
+                     othersStay: store.archives.count > 1)
+    }
+
+    /// The address and the username stay to fill in next time only when no other archive is left.
+    static func message(role: StoredSession.Role?, isOpen: Bool, othersStay: Bool) -> String {
+        let what = switch (role, isOpen) {
+        case (.anonymous, true) where othersStay: String(localized: "archives.disconnect.message")
         case (.anonymous, true): String(localized: "settings.disconnect.confirm.message")
         case (.anonymous, false): String(localized: "archives.disconnect.row.message")
         case (.token, true): String(localized: "archives.signOut.link.message")
+        case (_, true) where othersStay: String(localized: "archives.signOut.link.message")
         case (_, true): String(localized: "settings.signOut.confirm.message")
         case (_, false): String(localized: "archives.signOut.row.message")
         }
-        return store.archives.count > 1 ? what + " " + String(localized: "archives.signOut.othersStay") : what
+        return othersStay ? what + " " + String(localized: "archives.signOut.othersStay") : what
     }
 }
 
@@ -155,8 +164,8 @@ struct SignOutOfAllButton: View {
         if store.archives.count > 1 {
             Button("archives.signOutOfAll", role: .destructive) { asks = true }
                 .accessibilityIdentifier("archives.signOutOfAll")
-                .confirmationDialog(Text("archives.signOutOfAll.title \(store.archives.count)"), isPresented: $asks,
-                                    titleVisibility: .visible) {
+                .alert(Text("archives.signOutOfAll.title \(store.archives.count)"), isPresented: $asks) {
+                    Button("common.cancel", role: .cancel) {}
                     Button("archives.signOutOfAll", role: .destructive) {
                         Task { @MainActor in await store.signOutOfAll() }
                     }

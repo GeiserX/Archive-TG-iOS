@@ -62,6 +62,7 @@
 "signin.changeServer" = "Otro servidor";
 "signin.server" = "Servidor";
 "signin.server.footer" = "Tu contraseña o tu enlace solo se envían a este servidor.";
+"signin.server.notEncrypted" = "La conexión con este servidor no está cifrada.";
 "signin.method" = "Iniciar sesión con";
 "signin.method.account" = "Cuenta";
 "signin.method.link" = "Enlace compartido";
@@ -76,6 +77,9 @@
 "signin.submit" = "Iniciar sesión";
 "signin.footer.session" = "Archive TG mantiene una sesión por cada archivo de chats y pide al servidor que la cierre cuando cierras sesión.";
 "signin.notice.expired" = "Tu sesión ha caducado. Vuelve a iniciar sesión.";
+"signin.notice.ended.account" = "Tu sesión en este servidor ha terminado. Puede que haya caducado o que se haya cerrado en otro sitio. Vuelve a iniciar sesión.";
+"signin.notice.ended.link" = "Tu sesión en este servidor ha terminado. Puede que el enlace compartido haya caducado o se haya revocado. Pégalo otra vez o pide uno nuevo.";
+"signin.notice.ended.open" = "Este archivo de chats se abría sin iniciar sesión. Si tu servidor lo pide ahora, inicia sesión.";
 "signin.notice.localSignOut" = "Tu servidor no ha confirmado el cierre de sesión, así que tu sesión puede seguir activa allí hasta que caduque.";
 
 /* Tabs. */
@@ -136,6 +140,7 @@
 "archives.added %@" = "Añadido: %@";
 "archives.remove" = "Quitar de tus archivos de chats";
 "archives.signOut.link.message" = "Archive TG pide a tu servidor que cierre su sesión y elimina de este dispositivo este acceso, su caché y las copias temporales de archivos. Los archivos que guardaste en otro sitio se quedan donde los guardaste.";
+"archives.disconnect.message" = "Archive TG elimina de este dispositivo este archivo de chats, su caché y las copias temporales de archivos. Los archivos que guardaste en otro sitio se quedan donde los guardaste.";
 "archives.signOut.row.message" = "Archive TG pide a su servidor que cierre la sesión y elimina este acceso de este dispositivo.";
 "archives.disconnect.row.message" = "Archive TG quita este archivo de chats de la lista de este dispositivo.";
 "archives.signOut.othersStay" = "Tus otros archivos de chats se quedan.";

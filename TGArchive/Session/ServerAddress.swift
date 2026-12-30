@@ -33,6 +33,9 @@ struct ServerAddress: Hashable, Sendable, Codable {
         return host.contains(":") ? "[\(host)]:\(port)" : "\(host):\(port)"
     }
 
+    /// The same, with http:// in front where nothing is encrypted.
+    var shown: String { isHTTPS ? hostAndPort : "http://" + hostAndPort }
+
     var isHTTPS: Bool { baseURL.scheme == "https" }
 
     /// Whether a share link leads here, so that its token may be sent here: the same host, port and path. A link that says
@@ -103,7 +106,8 @@ struct ServerAddress: Hashable, Sendable, Codable {
         let hasScheme = lowered.hasPrefix("http://") || lowered.hasPrefix("https://")
         if hasScheme {
             // Kept as typed; the scheme is lowercased below.
-        } else if rest.contains("://") {
+        } else if rest.contains("://") || lowered.hasPrefix("http:") || lowered.hasPrefix("https:") {
+            // Half a scheme: with https:// in front of it, "http" would be read as the name of a host.
             return nil
         } else {
             rest = "https://" + rest
