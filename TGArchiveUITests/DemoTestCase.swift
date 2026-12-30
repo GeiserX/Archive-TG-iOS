@@ -283,6 +283,8 @@ class DemoTestCase: XCTestCase {
                       file: file, line: line)
         var top = messages.firstMatch.identifier
         var unchanged = 0
+        // For all the slow pages together.
+        let end = Date().addingTimeInterval(3 * serverAnswer)
         for _ in 0..<60 {
             app.scrollViews.firstMatch.swipeDown(velocity: .fast)
             let now = messages.firstMatch.identifier
@@ -291,16 +293,17 @@ class DemoTestCase: XCTestCase {
             if unchanged == 2 {
                 // Without the line that says the chat starts here, an older page can still be on its way.
                 let start = element("chat.start"), banner = element("banner.message")
-                let deadline = Date().addingTimeInterval(serverAnswer)
-                while !start.exists && !banner.exists && messages.firstMatch.identifier == top && Date() < deadline {
+                func first() -> String { messages.firstMatch.exists ? messages.firstMatch.identifier : now }
+                let deadline = min(end, Date().addingTimeInterval(serverAnswer))
+                while !start.exists && !banner.exists && first() == top && Date() < deadline {
                     RunLoop.current.run(until: Date().addingTimeInterval(0.25))
                 }
-                if !start.exists && !banner.exists && messages.firstMatch.identifier != top {
+                XCTAssertFalse(banner.exists, "an older page failed: \(banner.exists ? banner.label : "")", file: file, line: line)
+                top = first()
+                if top != now {
                     unchanged = 0
                     continue
                 }
-                XCTAssertFalse(element("banner.message").exists,
-                               "an older page failed: \(element("banner.message").label)", file: file, line: line)
                 return top
             }
         }

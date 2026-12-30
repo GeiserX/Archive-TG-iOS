@@ -732,11 +732,37 @@ struct ArchivesTests {
         phone.defaults.set(home.url, forKey: "lastServer")
         phone.defaults.set("ana", forKey: "lastUsername")
         phone.vault.refuse([.load])
-        _ = await phone.launch()
+        let front = await phone.launch()
         #expect(phone.defaults.string(forKey: "lastServer") == home.url, "it can be of the one that cannot be read")
         phone.vault.refuse([])
-        _ = await phone.launch()
+        front.returnToFront()
         #expect(phone.defaults.string(forKey: "lastServer") == nil && phone.defaults.string(forKey: "lastUsername") == nil)
+
+        // Another one cannot be read, but they are of the one that goes.
+        let locked = Phone([home.saved("ana"), work.saved("ben")], open: 1)
+        locked.vault.refuse([.load], for: "id-0")
+        let later = await locked.launch()
+        locked.defaults.set(work.url, forKey: "lastServer")
+        locked.defaults.set("ben", forKey: "lastUsername")
+        await later.signOut("id-1")
+        #expect(locked.defaults.string(forKey: "lastServer") == nil && locked.defaults.string(forKey: "lastUsername") == nil)
+    }
+
+    @Test("R8: a name does not stay for a share link on the same server, neither one that is left nor a new one")
+    func nameBesideALink() async throws {
+        let phone = Phone([home.saved("ana"), home.saved("token:Trip", role: .token)])
+        let store = await phone.launch()
+        #expect(store.lastUsername == "ana")
+        await store.signOut()
+        #expect(store.lastServer == home.url && phone.defaults.string(forKey: "lastUsername") == nil)
+
+        let single = Phone([home.saved("ana")])
+        let next = await single.launch()
+        await next.signOut()
+        #expect(next.lastUsername == "ana", "the last one's name stays for the next sign-in")
+        try await next.connect(home.url)
+        try await next.signIn(token: "Trip-1")
+        #expect(next.lastServer == home.url && single.defaults.string(forKey: "lastUsername") == nil)
     }
 
     @Test("R8: what an archive that is left fills in stays, and so does that of the last one")
@@ -763,6 +789,25 @@ struct ArchivesTests {
         locked.vault.refuse([], for: "id-0")
         later.returnToFront()
         #expect(later.lastServer == home.url && later.lastUsername == "ana")
+
+        // The same with both on one server: the name says that they are of the other one.
+        let pair = Phone([home.saved("dora"), home.saved("cleo")], open: 1)
+        pair.vault.refuse([.load], for: "id-0")
+        let both = await pair.launch()
+        pair.defaults.set(home.url, forKey: "lastServer")
+        pair.defaults.set("dora", forKey: "lastUsername")
+        await both.signOut("id-1")
+        #expect(both.lastServer == home.url && both.lastUsername == "dora")
+
+        // A login whose name the server never said can be the one that the name was typed for.
+        let unnamed = StoredSession(server: home.address, cookie: "eve-saved", cookieExpires: nil, username: nil, role: .viewer,
+                                    noDownload: false)
+        let nameless = Phone([unnamed, work.saved("ben")])
+        let quiet = await nameless.launch()
+        nameless.defaults.set(home.url, forKey: "lastServer")
+        nameless.defaults.set("eve", forKey: "lastUsername")
+        await quiet.signOut("id-1")
+        #expect(quiet.lastServer == home.url && quiet.lastUsername == "eve")
 
         // Two logins on one server: the address is still in use, the name is not.
         let other = Phone([home.saved("cleo"), home.saved("dora")])
@@ -1049,7 +1094,14 @@ struct ArchivesTests {
     func switcherName() async throws {
         let long = String(repeating: "marinaclub", count: 8)
         for (name, isWhole, folders) in [("marinaclub", true, false), ("marinaclub", true, true), (long, false, false), (long, false, true)] {
-            home.special { folders && $0.path == "/api/folders" ? .json(#"{"folders": [{"id": 1, "title": "Work", "emoticon": null}]}"#) : nil }
+            home.special {
+                switch $0.path {
+                // Without a list of chats the folders are not shown either.
+                case "/api/chats": .json(#"{"chats": [], "has_more": false}"#)
+                case "/api/folders" where folders: .json(#"{"folders": [{"id": 1, "title": "Work", "emoticon": null}]}"#)
+                default: nil
+                }
+            }
             let phone = Phone([home.saved(name), work.saved("ben")])
             let store = await phone.launch()
             let screen = try HostedScreen(ChatListView(session: try #require(store.open)).environment(store))
