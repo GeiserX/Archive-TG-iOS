@@ -90,6 +90,10 @@ class DemoTestCase: XCTestCase {
     /// The Chats (0), Search (1) or Settings (2) tab.
     func tab(_ index: Int) -> XCUIElement { app.tabButton(index) }
 
+    /// How long a test waits for something that needs an answer of the server. The app itself gives up on a request after
+    /// 30 s and then says so. A shorter wait here fails a healthy app on a slow CI machine.
+    let serverAnswer: TimeInterval = 45
+
     /// Waits until one of the elements exists and returns it.
     @discardableResult
     func waitForAny(_ candidates: [XCUIElement], timeout: TimeInterval = 20,
@@ -140,7 +144,7 @@ class DemoTestCase: XCTestCase {
         XCTAssertTrue(address.waitForExistence(timeout: 10), file: file, line: line)
         replaceText(in: address, with: demoURL)
         app.buttons["connect.continue"].tap()
-        XCTAssertTrue(element("signin.submit").waitForExistence(timeout: 20), "the demo server did not answer",
+        XCTAssertTrue(element("signin.submit").waitForExistence(timeout: serverAnswer), "the demo server did not answer",
                       file: file, line: line)
         let url = URL(string: demoURL)
         // Without the port when it is the scheme's own, as the app shows it.
@@ -174,9 +178,9 @@ class DemoTestCase: XCTestCase {
         XCTAssertTrue(submit.isEnabled, "the sign-in button is disabled", file: file, line: line)
         submit.tap()
         let banner = element("banner.message")
-        // In the add flow the tabs of the open archive can still be found under it. A slow CI machine once needed more than
-        // 20 s. A sign-in that the app gives up on shows its banner, which ends the wait at once.
-        let deadline = Date().addingTimeInterval(60)
+        // In the add flow the tabs of the open archive can still be found under it. A sign-in asks the server twice, one after
+        // the other: the login, and then who that is. One that the app gives up on shows its banner, which ends the wait.
+        let deadline = Date().addingTimeInterval(2 * serverAnswer)
         while (submit.exists || !tab(2).exists) && !banner.exists && Date() < deadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         }
@@ -275,7 +279,7 @@ class DemoTestCase: XCTestCase {
     @discardableResult
     func scrollThreadToTop(file: StaticString = #filePath, line: UInt = #line) -> String? {
         let messages = elements(prefixed: "message.")
-        XCTAssertTrue(messages.firstMatch.waitForExistence(timeout: 20), "the thread shows no message",
+        XCTAssertTrue(messages.firstMatch.waitForExistence(timeout: serverAnswer), "the thread shows no message",
                       file: file, line: line)
         var top = messages.firstMatch.identifier
         var unchanged = 0
@@ -285,6 +289,16 @@ class DemoTestCase: XCTestCase {
             unchanged = now == top ? unchanged + 1 : 0
             top = now
             if unchanged == 2 {
+                // Without the line that says the chat starts here, an older page can still be on its way.
+                let start = element("chat.start"), banner = element("banner.message")
+                let deadline = Date().addingTimeInterval(serverAnswer)
+                while !start.exists && !banner.exists && messages.firstMatch.identifier == top && Date() < deadline {
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+                }
+                if !start.exists && !banner.exists && messages.firstMatch.identifier != top {
+                    unchanged = 0
+                    continue
+                }
                 XCTAssertFalse(element("banner.message").exists,
                                "an older page failed: \(element("banner.message").label)", file: file, line: line)
                 return top
@@ -297,9 +311,9 @@ class DemoTestCase: XCTestCase {
     /// Opens the chat whose row shows `title`.
     func openChat(titled title: String, file: StaticString = #filePath, line: UInt = #line) {
         let row = elements(prefixed: "chat.row.").matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 20), "no chat \(title)", file: file, line: line)
+        XCTAssertTrue(row.waitForExistence(timeout: serverAnswer), "no chat \(title)", file: file, line: line)
         row.tap()
-        XCTAssertTrue(elements(prefixed: "message.").firstMatch.waitForExistence(timeout: 20),
+        XCTAssertTrue(elements(prefixed: "message.").firstMatch.waitForExistence(timeout: serverAnswer),
                       "\(title) shows no message", file: file, line: line)
     }
 

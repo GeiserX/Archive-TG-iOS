@@ -35,6 +35,7 @@ final class SplitLayoutTests: DemoTestCase {
     func testSidebarShowsTheFullHarborTownTitle() throws {
         try launchSignedOut()
         signIn(username: Demo.masterUsername, password: Demo.masterPassword)
+        XCTAssertTrue(elements(prefixed: "chat.row.").firstMatch.waitForExistence(timeout: serverAnswer), "no chat list")
         let row = chatRow("Harbor Town Weekly")
         for _ in 0..<6 where !(row.exists && row.isHittable) {
             app.collectionViews.firstMatch.swipeUp()
@@ -287,7 +288,7 @@ final class SplitLayoutTests: DemoTestCase {
                                  "Sign In at \(submit.frame) is behind the keyboard at \(keyboard.frame)")
         XCTAssertTrue(submit.isHittable, "Sign In is unreachable while entering a password")
         submit.tap()
-        XCTAssertTrue(element("banner.message").waitForExistence(timeout: 10), "Sign In did not submit")
+        XCTAssertTrue(element("banner.message").waitForExistence(timeout: serverAnswer), "Sign In did not submit")
     }
 
     /// The username field is tapped where the form opens, with no scroll by hand: that is where Sign In covered half

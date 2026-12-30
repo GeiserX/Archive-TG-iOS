@@ -69,6 +69,11 @@ jobs:
         run: |
           scripts/demo-server.sh start
           DATA_DIR="$DATA_DIR-2" PORT=8001 scripts/demo-server.sh start
+          # Bursts of other work on the hosted machine have left requests unanswered for more than 25 s. A higher priority
+          # for the two servers is an attempt to get them their turn. Which work takes the machine is not known.
+          for data in "$DATA_DIR" "$DATA_DIR-2"; do
+            sudo renice -n -10 -p "$(cat "$data/viewer.pid")"
+          done
 
       # The store screenshots need a 6.9-inch iPhone: the newest Pro Max on the newest runtime. The status bar
       # is pinned so every screenshot shows the same time, signal and battery.

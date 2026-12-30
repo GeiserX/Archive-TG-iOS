@@ -44,7 +44,7 @@ final class ArchivesTests: DemoTestCase {
     private func expectChats(ofTheOther isOther: Bool, file: StaticString = #filePath, line: UInt = #line) throws {
         // While iOS asks to save the password, the list under the question cannot be read.
         let notNow = app.buttons["Not Now"].firstMatch
-        let deadline = Date().addingTimeInterval(20)
+        let deadline = Date().addingTimeInterval(serverAnswer)
         var count = 0
         repeat {
             if notNow.exists { notNow.tap() }
@@ -174,13 +174,13 @@ final class ArchivesTests: DemoTestCase {
         openSettings()
         tapAdd()
         signIn(token: link.token, on: otherURL)
-        XCTAssertTrue(elements(prefixed: "chat.row.").firstMatch.waitForExistence(timeout: 20))
+        XCTAssertTrue(elements(prefixed: "chat.row.").firstMatch.waitForExistence(timeout: serverAnswer))
         try await admin.delete(link)
         await admin.signOut()
 
         // Its own sign-in, on the side of the share links, with the way to the others.
         app.launch()
-        XCTAssertTrue(element("signin.token").waitForExistence(timeout: 20), "the sign-in is not about the share link")
+        XCTAssertTrue(element("signin.token").waitForExistence(timeout: serverAnswer), "the sign-in is not about the share link")
         XCTAssertTrue(element("signin.notice").exists)
         let others = row(firstHost)
         for _ in 0..<4 where !(others.exists && others.isHittable) { app.collectionViews.firstMatch.swipeUp() }
@@ -216,7 +216,7 @@ final class ArchivesTests: DemoTestCase {
         try await admin.delete(link)
         await admin.signOut()
         app.launch()
-        XCTAssertTrue(element("signin.token").waitForExistence(timeout: 20))
+        XCTAssertTrue(element("signin.token").waitForExistence(timeout: serverAnswer))
         replaceText(in: element("signin.token"), with: "synthetic-token")
 
         let address = app.textFields["connect.address"]

@@ -8,7 +8,7 @@ final class ViewerTests: DemoTestCase {
         signIn(username: Demo.viewerUsername, password: Demo.viewerPassword)
 
         let rows = elements(prefixed: "chat.row.")
-        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 20))
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: serverAnswer))
         let chats = try identifiers(prefixed: "chat.row.")
         XCTAssertEqual(chats.count, 3, "the demo's family viewer sees three chats: \(chats)")
         // The oldest message of each chat in the demo generator. Weekend Hikers (76 messages) and Juniper (51)
@@ -34,7 +34,7 @@ final class ViewerTests: DemoTestCase {
         let photos = app.buttons.matching(NSPredicate(format: "label == 'Photo'"))
         XCTAssertTrue(scrollThread(downUntil: photos.firstMatch), "no photo near the end of Weekend Hikers")
         try photoClearOfTheTabs().tap()
-        XCTAssertTrue(element("media.viewer.photo").waitForExistence(timeout: 20), "the photo did not open")
+        XCTAssertTrue(element("media.viewer.photo").waitForExistence(timeout: serverAnswer), "the photo did not open")
         element("media.viewer.done").tap()
         XCTAssertFalse(element("media.viewer.done").waitForExistence(timeout: 2))
     }
@@ -51,7 +51,7 @@ final class ViewerTests: DemoTestCase {
         field.typeText("trailhead")
 
         let hits = elements(prefixed: "search.row.")
-        XCTAssertTrue(hits.firstMatch.waitForExistence(timeout: 20), "no hit for trailhead")
+        XCTAssertTrue(hits.firstMatch.waitForExistence(timeout: serverAnswer), "no hit for trailhead")
         let hit = hits.firstMatch
         XCTAssertTrue(hit.label.localizedCaseInsensitiveContains("trailhead"), hit.label)
         // search.row.<chat ref>.<message id>; a ref never holds a dot.
@@ -59,7 +59,7 @@ final class ViewerTests: DemoTestCase {
         hit.tap()
 
         let anchor = element("message.\(messageID)")
-        XCTAssertTrue(anchor.waitForExistence(timeout: 20), "the thread did not open at message \(messageID)")
+        XCTAssertTrue(anchor.waitForExistence(timeout: serverAnswer), "the thread did not open at message \(messageID)")
         // The thread places the hit in several passes, and again when the pane changes size: on an iPad, iOS 27
         // gives the search field its focus back once the hit opens, and the returning keyboard resizes the
         // thread. On a slow CI simulator the second placement ended just past ten seconds.
@@ -83,7 +83,7 @@ final class ViewerTests: DemoTestCase {
             signIn(username: Demo.viewerUsername, password: "not-the-demo-password")
         }
         let banner = element("banner.message")
-        XCTAssertTrue(banner.waitForExistence(timeout: 10))
+        XCTAssertTrue(banner.waitForExistence(timeout: serverAnswer))
         XCTAssertEqual(banner.label, "Wrong username or password.")
         XCTAssertFalse(tab(2).exists)
         XCTAssertTrue(app.buttons["signin.submit"].exists)

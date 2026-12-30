@@ -39,7 +39,7 @@ final class StoreScreenshotTests: DemoTestCase {
     /// The iPhone set: the chat list, a thread, a photo, a location card, search results.
     private func phoneScreenshots() throws {
         // The chat list, with its avatars loaded.
-        XCTAssertTrue(elements(prefixed: "chat.row.").firstMatch.waitForExistence(timeout: 20))
+        XCTAssertTrue(elements(prefixed: "chat.row.").firstMatch.waitForExistence(timeout: serverAnswer))
         settle()
         shoot("chats")
 
@@ -57,7 +57,7 @@ final class StoreScreenshotTests: DemoTestCase {
 
         // The photo, full screen.
         photo.tap()
-        XCTAssertTrue(element("media.viewer.photo").waitForExistence(timeout: 20))
+        XCTAssertTrue(element("media.viewer.photo").waitForExistence(timeout: serverAnswer))
         settle()
         shoot("photo")
         element("media.viewer.done").tap()
@@ -87,7 +87,7 @@ final class StoreScreenshotTests: DemoTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap()
         field.typeText("trail\n")
-        XCTAssertTrue(elements(prefixed: "search.row.").firstMatch.waitForExistence(timeout: 20))
+        XCTAssertTrue(elements(prefixed: "search.row.").firstMatch.waitForExistence(timeout: serverAnswer))
         settle()
         shoot("search")
     }
@@ -95,14 +95,14 @@ final class StoreScreenshotTests: DemoTestCase {
     /// The iPad set, each with the list beside what it opened: a thread with photos, a photo, a chat with
     /// location cards, search results with a hit open, a forum's topics with a topic open.
     private func padScreenshots() throws {
-        XCTAssertTrue(elements(prefixed: "chat.row.").firstMatch.waitForExistence(timeout: 20))
+        XCTAssertTrue(elements(prefixed: "chat.row.").firstMatch.waitForExistence(timeout: serverAnswer))
         openChat(titled: "Weekend Hikers")
         settle()
         shoot("chats")
 
         // The newest photo in the thread, full screen.
         try photoClearOfTheTabs().tap()
-        XCTAssertTrue(element("media.viewer.photo").waitForExistence(timeout: 20))
+        XCTAssertTrue(element("media.viewer.photo").waitForExistence(timeout: serverAnswer))
         settle()
         shoot("photo")
         element("media.viewer.done").tap()
@@ -121,9 +121,9 @@ final class StoreScreenshotTests: DemoTestCase {
         field.tap()
         field.typeText("trail\n")
         let hit = elements(prefixed: "search.row.").firstMatch
-        XCTAssertTrue(hit.waitForExistence(timeout: 20))
+        XCTAssertTrue(hit.waitForExistence(timeout: serverAnswer))
         hit.tap()
-        XCTAssertTrue(elements(prefixed: "message.").firstMatch.waitForExistence(timeout: 20))
+        XCTAssertTrue(elements(prefixed: "message.").firstMatch.waitForExistence(timeout: serverAnswer))
         settle()
         shoot("search")
 
@@ -137,9 +137,9 @@ final class StoreScreenshotTests: DemoTestCase {
         forum.tap()
         settle()
         let topic = elements(prefixed: "topic.row.").firstMatch
-        XCTAssertTrue(topic.exists, "Maker Space shows no topic")
+        XCTAssertTrue(topic.waitForExistence(timeout: serverAnswer), "Maker Space shows no topic")
         topic.tap()
-        XCTAssertTrue(elements(prefixed: "message.").firstMatch.waitForExistence(timeout: 20))
+        XCTAssertTrue(elements(prefixed: "message.").firstMatch.waitForExistence(timeout: serverAnswer))
         settle()
         shoot("topics")
     }
