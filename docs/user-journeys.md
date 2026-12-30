@@ -18,11 +18,11 @@ The walkers were AI agents (Gemini and Codex) on iPhone and iPad simulators, wit
 - In round 1, the 39 reached goals are 31 done, 4 done with a minor issue and 4 done with help.
 - In round 2, the 32 reached goals are 18 done, 4 done with a minor issue and 10 done with help. All 10 have one cause: the walker used `sleep` between two steps, and the scoring rule limits any extra shell command. Without that rule, 7 of them are done and 3 are done with a minor issue.
 - In the re-walk of c2, the 10 reached goals are 7 done and 3 done with a minor issue (goals 9, 10 and 11). No blocker and no major finding appeared.
-- The App Store page is a goal of the new user. It was skipped in every walk and is not in these numbers.
+- The App Store page is a goal of the new user. Rounds 1 and 2 skipped it, and round 3 started with the app already installed. It is not in these numbers.
 - Later commits of [#46](https://github.com/GeiserX/Archive-TG-iOS/pull/46) fixed how a chat keeps its place when the phone turns and when a reader scrolls right after a turn. They also fixed when the button back to the newest message appears. Automated tests cover those fixes. No walk used the released 0.3.0 build.
 - Round 3 had 5 starts. One was a control walk on a build with a planted fault, and one was a first start of d1 stopped by the test setup. The other 3 were scored walks of the app (d1, d2 and d3).
-- In the control walk of round 3, 4 goals were scored (3 done and 1 done with a minor issue). The walker and the scorer both caught the planted fault as a blocker. Goal 5 stopped because of the test tool, so goals 5 to 9 were not scored. It is not a finding about the app.
-- The first start of d1 has no score. Both demo servers were down, so the test setup stopped the walk after the demo goal. It says nothing about the app.
+- In the control walk of round 3, 4 goals were scored (3 done and 1 done with a minor issue). The walker caught the planted fault. The scorer rated it a blocker. Goal 5 stopped because of the test tool, so goals 5 to 9 were not scored. It is not a finding about the app.
+- The first start of d1 has no score. Both demo servers were down. The walker completed the demo goal but could not open the shared archive. It says nothing about the app.
 - In the 3 scored walks of round 3 (d1, d2 and d3), all 22 goals are done. No blocker and no major finding appeared, so round 3 made no app change and no re-walk.
 - Round 3 walked a simulator debug build made from the released source of 0.4.0 (`ad85f24`, build 11, tag `v0.4.0`), not the file from the App Store. It ran on iPhone and iPad simulators against real Telegram Archive viewer servers, version 9.3.1, with invented data. It was the first round with several archives in the app. It repeated some new-user goals, and it did not repeat files, films, topics or certificates.
 
@@ -101,7 +101,7 @@ These walks used a simulator debug build made from the released source of 0.4.0 
 | d1 | New user (iPhone) | Look at the app without a server | done 3 | 20 |
 | d1 | New user (iPhone) | Reach the chats that a relative shares | done 9 | 20 |
 | d1 | New user (iPhone) | Find the time and place of a Friday dinner | done 1 | 20 |
-| d1 | New user (iPhone) | Give the phone back with no chats that can be read, also after a new start of the app | done 8 | 25 |
+| d1 | New user (iPhone) | Sign out, open the app again and check that no chats can be read | done 8 | 25 |
 | d2 | Several archives (iPhone) | Open your own archive | done 9 | 20 |
 | d2 | Several archives (iPhone) | Add a second archive and keep the first | done 11 | 20 |
 | d2 | Several archives (iPhone) | Say which archive is open | done 1 | 20 |
@@ -127,8 +127,8 @@ In d3, the walker turned the iPad on its side while reading a chat in goal 4 and
 
 Two other starts ran in round 3 and are not scored walks of the app:
 
-- Control walk (iPhone, several archives): used a simulator debug build from the same 0.4.0 source with one planted fault. After a switch, the button and the check mark named the previous archive. Goals 1 to 3 were done (9, 11 and 1 actions). Goal 4 was done with a minor issue (7 actions), and both the walker and the scorer caught the planted fault as a blocker. Goal 5 stopped after 5 actions when the test tool timed out, so goals 5 to 9 were not scored.
-- First start of d1 (iPhone, new user): stopped by the test setup because both demo servers were down. The walker finished goal 1 in the built-in demo (3 actions) and could not connect in goals 2 to 4 (5, 1 and 4 actions). It has no score and says nothing about the app.
+- Control walk (iPhone, several archives): used a simulator debug build from the same 0.4.0 source with one planted fault. After a switch, the button and the check mark named the previous archive. Goals 1 to 3 were done (9, 11 and 1 actions). Goal 4 was done with a minor issue (7 actions), the walker caught the planted fault, and the scorer rated it a blocker. Goal 5 stopped after 5 actions when the test tool timed out, so goals 5 to 9 were not scored.
+- First start of d1 (iPhone, new user): both demo servers were down. The walker completed the demo goal (3 actions) and could not connect in goals 2 and 3 (5 and 1 actions). In goal 4 the walker cleared the address and opened the app again (4 actions), but could not test signing out. This start has no score and says nothing about the app.
 
 ### Failed goals
 
@@ -142,7 +142,7 @@ Two other starts ran in round 3 and are not scored walks of the app:
 
 ## Findings
 
-"Check" means that a separate agent repeated the problem outside a walk. "Tests" means that automated tests cover the fix, and that no walk has repeated the case. "Not repeated by a walk" means that neither a walk nor a test checks the changed text or screen. Findings 51 to 61 come from round 3, and rows 22, 27, 48 and 50 were updated from round 3. That round made no fix.
+"Check" means that a separate agent repeated the problem outside a walk. "Tests" means that automated tests cover the fix, and that no walk has repeated the case. "Not repeated by a walk" means that neither a walk nor a test checks the changed text or screen. Findings 51 to 61 come from round 3, and rows 21, 22, 27, 48 and 50 were updated from round 3. That round made no fix.
 
 | # | Severity | Finding | Seen in | State | Proof |
 | --- | --- | --- | --- | --- | --- |
@@ -166,8 +166,8 @@ Two other starts ran in round 3 and are not scored walks of the app:
 | 18 | minor | The film player does not show that the film ended | i1, i2, c2 | probably the iOS player | The check found the controls after a tap beside the centre |
 | 19 | minor | Return in the share link field did not sign in | i3, check | fixed, [#44](https://github.com/GeiserX/Archive-TG-iOS/pull/44) | tests |
 | 20 | minor | A swipe on the chat header moved the whole app window on an iPad | i5 | probably iPadOS | none |
-| 21 | minor | Nothing in the app says that its language follows the device | c4 | fixed, [#46](https://github.com/GeiserX/Archive-TG-iOS/pull/46) | not repeated by a walk |
-| 22 | minor | Sign Out stands behind the tab bar until you scroll | i1 to i4, c2, c4, c6, d1, d2, check | open (fixed in [#46](https://github.com/GeiserX/Archive-TG-iOS/pull/46), back in 0.4.0) | re-walk: c2. Returned in round 3: clipped behind the tab bar on iPhone and at the bottom edge on an iPad on its side with one archive, and off-screen on iPhone with three archives. Visible on an upright iPad |
+| 21 | minor | Nothing in the app says that its language follows the device | c4 | fixed, [#46](https://github.com/GeiserX/Archive-TG-iOS/pull/46) | The language instructions appeared in Settings in d1, d2 and d3. None of these walks changed the language |
+| 22 | minor | Sign Out is partly hidden or off-screen in Settings until you scroll | i1 to i4, c2, c4, c6, d1, d2, d3, check | open (fixed in [#46](https://github.com/GeiserX/Archive-TG-iOS/pull/46), back in 0.4.0) | re-walk: c2. Returned in round 3: clipped behind the tab bar on iPhone and at the bottom edge on an iPad on its side with one archive, and off-screen on iPhone with three archives. Visible on an upright iPad |
 | 23 | minor | Settings moves when the archive figures arrive, and a tap lands on another row | c6 | fixed, [#46](https://github.com/GeiserX/Archive-TG-iOS/pull/46) | re-walk: c2 |
 | 24 | minor | The keyboard covers Continue | i2, i3, i4, c4, c6, c8 | fixed, [#46](https://github.com/GeiserX/Archive-TG-iOS/pull/46) | re-walk: c2 |
 | 25 | minor | Messages show through the chat header, and it hides the line you came for | c8 | fixed, [#46](https://github.com/GeiserX/Archive-TG-iOS/pull/46) | re-walk: c2 |
@@ -193,17 +193,17 @@ Two other starts ran in round 3 and are not scored walks of the app:
 | 45 | cosmetic | After you clear a field, the cursor is not in it | c4 | fixed, [#46](https://github.com/GeiserX/Archive-TG-iOS/pull/46) | tests |
 | 46 | cosmetic | "Jump to latest" covers words and times | c2, c4, c6, c8, check | fixed, [#46](https://github.com/GeiserX/Archive-TG-iOS/pull/46) | re-walk: c2 |
 | 47 | cosmetic | Search has two X buttons side by side | c4 | open | none |
-| 48 | cosmetic | The tab bar covers part of a row in Settings ("Messages" in 0.3.0, "About" with three archives on iPhone in 0.4.0, and a scrolled archive row on iPad) | c2 (re-walk), d3, check | open | seen in d3 and in the check on iPhone with three archives |
+| 48 | cosmetic | The tab bar covers part of a row in Settings ("Messages" in 0.3.0, "About" with three archives on iPhone in 0.4.0, and a scrolled archive row on iPad) | c2 (re-walk), d2, d3, check | open | seen in d2 and d3, and in the check on iPhone with three archives |
 | 49 | cosmetic | "Search chats" is missing in the chat list after a visit to Search | c2 | open | none |
 | 50 | cosmetic | The app icon is cut off at the top with the keyboard open on an address page (into the camera area on the first-run page in 0.3.0, and behind the "Add Archive" title bar in 0.4.0) | c2 (re-walk), d2, d3, check | open | repeated by the check in Add Archive on iPhone and an iPad on its side (not cut off on the first-run page on iPhone in 0.4.0) |
-| 51 | minor | The switch button on Chats shortens a ten-character user name to six characters with dots in the middle even with free space in the bar, and it names no server | d2, d3, check | open | repeated by the check on iPhone and iPad, upright and on their side (4 of 4) |
+| 51 | minor | The switch button on Chats shortens a ten-character user name to five letters with an ellipsis in the middle, even with free space in the bar, and it names no server | d2, d3, check | open | repeated by the check on iPhone and iPad, upright and on their side (4 of 4) |
 | 52 | minor | Two logins on one server share the same main line in Switch Archive and Settings. Only the smaller grey line tells them apart | d2, d3, check | open | repeated by the check in Switch Archive and Settings on iPhone and iPad (4 of 4) |
-| 53 | minor | On an iPad, turning the device while reading a short chat that fits on the upright screen pushes the last messages out of view below the bottom edge until you scroll | check | open | repeated by the check on iPad in a short chat (2 of 2 turns on that chat). Eight turns on longer chats kept their place |
+| 53 | minor | On an iPad, turning the device while reading a short chat that fits on the upright screen pushes the last messages out of view below the bottom edge until you scroll | check | open | The check reproduced this on both turns of the same short chat. Longer chats kept their place |
 | 54 | minor | In Settings, "Sign Out" does not name which archive it means and sits directly above "Sign Out of All" in the same card. The question that follows names the right archive | d2, d3, check | open | repeated by the check on iPhone and iPad (2 of 2) |
 | 55 | minor | Three points in the sign-out questions. The explanation text is dim grey on dark grey (contrast 3.38:1 to 3.95:1, below 4.5:1). No Cancel button is visible, though tapping outside closes the dialog. The "Sign Out of All" question opens off-centre, overlapping its label on iPhone and shoved to the left edge on iPad | d1, d2, d3, check | open | repeated by the check across 6 dialogs on iPhone and iPad (6 of 6). Tapping outside closed every dialog |
 | 56 | minor | When other archives stay in the app, the sign-out question for the open archive says that your server address and user name stay to fill in next time, but Add Archive then opens with empty fields | d2, d3, check | open | d2 and d3 saw the text. The check opened Add Archive afterwards on iPhone and iPad and saw empty fields. For the last archive, the claim is true |
-| 57 | minor | Three points in the Add Archive form. Nothing says that a second login on a server already in the app keeps the first. The server address scrolls out of view while you type the password on an iPad on its side, and on iPhone with an ended-session notice. Continue turns active on "http:" alone and then shows an https error | d1, d2, d3, check | open | repeated by the check on iPhone and iPad (4 tries). On an upright iPad the server address stayed visible |
-| 58 | cosmetic | When the server is unreachable, the Retry spinner in a chat flashes and vanishes in under 200 ms on a local refusal so it is easy to miss. On the chat list, two identical error banners appear at once and the top one stays after Retry succeeds | check | open | check on iPhone and iPad (3 tries) |
+| 57 | minor | Add Archive does not say that a second login on the same server keeps the first. While you type a password, the server address scrolls out of view in Add Archive on an iPad on its side, and in Sign In after a session ends on iPhone. Continue accepts "http:" alone and then shows an https error | d1, d2, d3, check | open | repeated by the check on iPhone and iPad (4 tries). On an upright iPad the server address stayed visible |
+| 58 | cosmetic | When the server refused the connection, a tap on Retry in a chat briefly showed a spinner. The same error then remained. On iPhone, the chat list showed two identical error banners. The upper one stayed after Retry loaded the chats | check | open | The check saw the spinner on iPhone and iPad, and the two banners on iPhone |
 | 59 | cosmetic | Search says "every chat this login can see" and does not name the open archive | d3, check | open | repeated by the check on iPhone (with 1 and 3 archives) and iPad (3 of 3) |
 | 60 | minor | After a password login's session ends on the server, the sign-in screen still mentions a revoked link. On iPhone, the keyboard covers the list of other archives below until you scroll | d2, d3, check | open | repeated by the check on iPhone and iPad (2 of 2). Other archives stayed reachable without a password after scrolling on iPhone, and stayed visible above the keyboard on an upright iPad |
 | 61 | cosmetic | On an iPad, signing out of the open archive while others remain opens a page that shows "Your archives" twice | d3, check | open | repeated by the check on iPad upright and on its side (2 of 2). Not seen on iPhone |
@@ -262,7 +262,7 @@ These are wishes that the walks support. None of them is planned or promised. Ve
 - No walker saw a chat from an archive after signing out of that archive. A completed sign-out leaves no chat content in the app, and the check confirmed that the server ended the session for every kind of sign-out. Files that you saved outside the app stay on the device.
 - In d2, d3 and the check, the switch button, the check mark and the chats named the same archive after every switch.
 - In d2 and d3, the archive that was open came back after a new start, without a password.
-- Long and medium chats kept their place when the iPad turned, including in round 2, d3 and 8 turns in the check. A short chat that fit on the upright screen pushed its last messages below the edge (finding 53).
+- Long and medium chats kept their place when the iPad turned in round 2, d3 and the separate check. A short chat that fit on the upright screen lost its last messages from view (finding 53).
 
 ## Not verified
 
@@ -288,7 +288,7 @@ These are wishes that the walks support. None of them is planned or promised. Ve
 - In round 2, two people in the demo data asked the same old question. The walker found both, and the brief did not say which one was meant.
 - Round 3 used a simulator debug build made from the released source of 0.4.0 (`ad85f24`, build 11), not the file from the App Store. It was small: 3 scored walks of the app (1 per persona and device), plus 1 control walk and 1 stopped first start of d1.
 - In round 3, the walkers were AI agents and a different model scored each record. The rules for the scorer were checked first on a record made by hand, and not on a real walk.
-- Round 3 had one control walk with a fault planted on purpose, on the iPhone build only. After a switch, the button and the check mark named the previous archive. Both the walker and the scorer caught it as a blocker, and goal 5 stopped when the test tool timed out. It is not a finding about the app. The record given to the scorer still held a line that named the planted build. So this control proves that the walker catches such a fault, and proves less about the scorer.
+- Round 3 had one control walk with a fault planted on purpose, on the iPhone build only. After a switch, the button and the check mark named the previous archive. The walker caught it, and the scorer rated it a blocker. Goal 5 stopped when the test tool timed out. It is not a finding about the app. The record given to the scorer still held a line that named the planted build. So this control proves that the walker catches such a fault, and proves less about the scorer.
 - On an iPad on its side, the test tool dropped visible lower controls inside sheets from its element list even though the app's accessibility tree exposed them. This was a fault in the test tool, not the app, and caused one extra swipe in d3 to expand the archive switcher sheet.
 - Agents cannot judge how people feel. Numbers about real use need real users.
 
