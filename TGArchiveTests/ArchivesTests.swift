@@ -748,7 +748,7 @@ struct ArchivesTests {
         #expect(locked.defaults.string(forKey: "lastServer") == nil && locked.defaults.string(forKey: "lastUsername") == nil)
     }
 
-    @Test("R8: a name does not stay for a share link on the same server, neither one that is left nor a new one")
+    @Test("R8: a name does not stay for a share link or an open server at the same address, neither one that is left nor a new one")
     func nameBesideALink() async throws {
         let phone = Phone([home.saved("ana"), home.saved("token:Trip", role: .token)])
         let store = await phone.launch()
@@ -763,6 +763,25 @@ struct ArchivesTests {
         try await next.connect(home.url)
         try await next.signIn(token: "Trip-1")
         #expect(next.lastServer == home.url && single.defaults.string(forKey: "lastUsername") == nil)
+
+        // It takes the place of the account, while another archive cannot be read.
+        let locked = Phone([work.saved("ben"), home.saved("ana", expires: .distantPast)], open: nil)
+        locked.vault.refuse([.load], for: "id-0")
+        let later = await locked.launch()
+        locked.defaults.set(home.url, forKey: "lastServer")
+        locked.defaults.set("ana", forKey: "lastUsername")
+        await later.open("id-1")
+        try await later.signIn(token: "Trip-2")
+        #expect(later.lastServer == home.url && locked.defaults.string(forKey: "lastUsername") == nil)
+
+        // The server has no login any more.
+        let last = Phone([home.saved("ana")])
+        let open = await last.launch()
+        await open.signOut()
+        home.special { $0.path == "/api/auth/check" ? .json(#"{"authenticated": true, "auth_required": false, "no_download": false}"#) : nil }
+        try await open.connect(home.url)
+        #expect(open.open?.stored.role == .anonymous)
+        #expect(open.lastServer == home.url && last.defaults.string(forKey: "lastUsername") == nil)
     }
 
     @Test("R8: what an archive that is left fills in stays, and so does that of the last one")
@@ -802,7 +821,7 @@ struct ArchivesTests {
         // A login whose name the server never said can be the one that the name was typed for.
         let unnamed = StoredSession(server: home.address, cookie: "eve-saved", cookieExpires: nil, username: nil, role: .viewer,
                                     noDownload: false)
-        let nameless = Phone([unnamed, work.saved("ben")])
+        let nameless = Phone([unnamed, work.saved("ben")], open: 1)
         let quiet = await nameless.launch()
         nameless.defaults.set(home.url, forKey: "lastServer")
         nameless.defaults.set("eve", forKey: "lastUsername")
