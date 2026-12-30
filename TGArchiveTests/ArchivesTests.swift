@@ -720,7 +720,14 @@ struct ArchivesTests {
             #expect(store.names == ["ben"])
             #expect(phone.defaults.string(forKey: "lastServer") == nil && phone.defaults.string(forKey: "lastUsername") == nil)
         }
-        // An older version left them, or the app was closed in the middle.
+        // Closed at any moment of it, the next launch finishes.
+        let closing = two()
+        let store = await closing.launch()
+        for (place, phone) in try await closing.closedAtEachWrite(during: { await store.signOut() }).enumerated() where place > 0 {
+            _ = await phone.launch()
+            #expect(phone.defaults.string(forKey: "lastServer") == nil && phone.defaults.string(forKey: "lastUsername") == nil, "\(place)")
+        }
+        // An older version left them.
         let phone = Phone([work.saved("ben")], open: nil)
         phone.defaults.set(home.url, forKey: "lastServer")
         phone.defaults.set("ana", forKey: "lastUsername")
@@ -744,6 +751,18 @@ struct ArchivesTests {
         await store.signOut()
         #expect(store.lastServer == home.url && store.lastUsername == "Ana")
         #expect(await phone.launch().lastUsername == "Ana")
+
+        // One that cannot be read now can be the one that they belong to, until it can be read.
+        let locked = Phone([home.saved("ana"), work.saved("ben")], open: 1)
+        locked.vault.refuse([.load], for: "id-0")
+        let later = await locked.launch()
+        locked.defaults.set(home.url, forKey: "lastServer")
+        locked.defaults.set("ana", forKey: "lastUsername")
+        await later.signOut("id-1")
+        #expect(later.lastServer == home.url && later.lastUsername == "ana")
+        locked.vault.refuse([], for: "id-0")
+        later.returnToFront()
+        #expect(later.lastServer == home.url && later.lastUsername == "ana")
 
         // Two logins on one server: the address is still in use, the name is not.
         let other = Phone([home.saved("cleo"), home.saved("dora")])
@@ -1028,7 +1047,9 @@ struct ArchivesTests {
 
     @Test("The button on Chats shows a name of ten letters whole, and a long one ends inside the bar")
     func switcherName() async throws {
-        for (name, isWhole) in [("marinaclub", true), (String(repeating: "marinaclub", count: 8), false)] {
+        let long = String(repeating: "marinaclub", count: 8)
+        for (name, isWhole, folders) in [("marinaclub", true, false), ("marinaclub", true, true), (long, false, false), (long, false, true)] {
+            home.special { folders && $0.path == "/api/folders" ? .json(#"{"folders": [{"id": 1, "title": "Work", "emoticon": null}]}"#) : nil }
             let phone = Phone([home.saved(name), work.saved("ben")])
             let store = await phone.launch()
             let screen = try HostedScreen(ChatListView(session: try #require(store.open)).environment(store))
@@ -1036,12 +1057,14 @@ struct ArchivesTests {
                 screen.element { $0 == String(localized: "archives.switch.open \(name)") }?.accessibilityFrame
             }
             #expect(await screen.waitUntilItStays { _ in button().map { $0.width > 0 } ?? false }, "no button")
+            if folders { #expect(await screen.wait { $0.element(String(localized: "chats.folders")) != nil }, "no folder button") }
+            #expect(await screen.waitUntilItStays { _ in button().map { $0.width > 0 } ?? false }, "the folder button drove it out")
             let frame = try #require(button())
             let font = UIFont.preferredFont(forTextStyle: .subheadline)
             let words = (name as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: font.pointSize, weight: .semibold)]).width
             if isWhole { #expect(frame.width >= words + 8, "\(frame) for \(words) points of name") }
             #expect(frame.minX >= 0 && frame.maxX <= screen.window.bounds.width - 16, "\(frame)")
-            #expect(isWhole || frame.width > 200, "a long name does not use the free width: \(frame)")
+            #expect(isWhole || frame.width > (UIDevice.current.userInterfaceIdiom == .pad ? 120 : 200), "a long name does not use the free width: \(frame)")
         }
     }
 

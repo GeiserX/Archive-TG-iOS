@@ -925,11 +925,11 @@ struct ArchiveRacesTests {
     @Test("R6: the account name of one server is not offered to a saved archive of another")
     func nameOfAnother() async throws {
         let phone = Phone([home.saved("ana"), work.saved("token:Hike", role: .token, expires: .distantPast, token: "Hike-1")])
+        // The first one is open, so its name is the last one, and it stays saved.
         let store = await phone.launch()
-        await store.signOut()
         await store.open("id-1")
-        #expect(store.phase == .signIn(work.address, prefilledToken: nil, reason: .expired))
-        #expect(store.lastUsername(on: work.address) == nil)
+        #expect(store.adding == .signIn(work.address, prefilledToken: nil, reason: .expired, row: "id-1"))
+        #expect(store.lastUsername(on: work.address) == nil && store.lastUsername(on: home.address) == "ana")
     }
 
     @Test("R6: nothing can be typed or pasted into the form while a sign-in runs, and Cancel works", arguments: ["Hike-1", nil] as [String?])

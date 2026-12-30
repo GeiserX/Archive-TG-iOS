@@ -34,7 +34,10 @@ struct ServerAddress: Hashable, Sendable, Codable {
     }
 
     /// The same, with http:// in front where nothing is encrypted.
-    var shown: String { isHTTPS ? hostAndPort : "http://" + hostAndPort }
+    var shown: String {
+        if isHTTPS { return hostAndPort }
+        return "http://" + (hostAndPort == host && host.contains(":") ? "[\(host)]" : hostAndPort)
+    }
 
     var isHTTPS: Bool { baseURL.scheme == "https" }
 

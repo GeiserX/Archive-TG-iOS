@@ -287,9 +287,8 @@ final class SessionStore {
         importOldLogin()
         if list.isRebuildDue { rebuild() } else { deleteUnlisted() }
         readRecords()
-        // What a sign-out left when the app was closed in the middle of it, or in an older version. A record that cannot be
-        // read now can be the one that it belongs to.
-        if list.ids.allSatisfy({ rows[$0]?.login != nil }) { forgetUnused() }
+        // What a sign-out left when the app was closed in the middle of it, or in an older version.
+        forgetUnused()
         await resume()
     }
 
@@ -399,6 +398,7 @@ final class SessionStore {
             rows[id] = SavedArchive(id: id, record: record)
             if isOver(record, id: id) { removeCookie(of: id) }
         }
+        forgetUnused()
     }
 
     /// After a write that nobody could check, the settings can hold a newer list than the one here. It is taken over before
@@ -996,22 +996,24 @@ final class SessionStore {
             return false
         }
         if written == .no { update(evenUnsaved: true, change) }
-        rows[id] = nil
-        forgetUnused()
+        let login = rows.removeValue(forKey: id)?.login
+        forgetUnused(after: login)
         return true
     }
 
     /// With archives left, only the address and the username of one of them are kept to fill in. After the last one they
-    /// stay for the next sign-in.
-    private func forgetUnused() {
-        guard !list.ids.isEmpty, defaults.string(forKey: Keys.lastServer) != nil else { return }
+    /// stay for the next sign-in. One that this device does not give now can be the one that they belong to, so then they
+    /// wait for it, unless they are of the login that was just signed out.
+    private func forgetUnused(after gone: StoredSession? = nil) {
+        guard !list.ids.isEmpty else { return }
+        let isAllRead = list.importDue == nil && !list.isRebuildDue && list.ids.allSatisfy { rows[$0]?.login != nil }
+        guard isAllRead || gone.map({ isLast($0.server) }) == true else { return }
         let there = list.ids.compactMap { rows[$0]?.login }.filter { isLast($0.server) }
-        if there.isEmpty { defaults.removeObject(forKey: Keys.lastServer) }
-        guard let name = defaults.string(forKey: Keys.lastUsername) else { return }
-        // It is kept as it was typed, and the server can write it in another case.
-        if !there.contains(where: { $0.accountName?.caseInsensitiveCompare(name) == .orderedSame }) {
+        // Each on its own: an app closed between the two finishes at the next launch.
+        if let name = defaults.string(forKey: Keys.lastUsername), !there.contains(where: { $0.canBe(name) }) {
             defaults.removeObject(forKey: Keys.lastUsername)
         }
+        if there.isEmpty, defaults.string(forKey: Keys.lastServer) != nil { defaults.removeObject(forKey: Keys.lastServer) }
     }
 
     /// Ends a saved login without opening it. Only its own server is asked, and only when there is a session to end.

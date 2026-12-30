@@ -116,4 +116,12 @@ struct ServerAddressTests {
     func hostAndPort(_ typed: String, _ shown: String) throws {
         #expect(try #require(ServerAddress.parse(typed)).address.hostAndPort == shown)
     }
+
+    @Test("Plain http shows its scheme, and an IPv6 address its brackets", arguments: [
+        ("http://archive.local:8000/x", "http://archive.local:8000"), ("http://example.com:80", "http://example.com"),
+        ("https://example.com", "example.com"), ("http://[fd00::1]", "http://[fd00::1]"), ("http://[fd00::1]:8000", "http://[fd00::1]:8000"),
+    ])
+    func shown(_ typed: String, _ shown: String) throws {
+        #expect(try #require(ServerAddress.parse(typed)).address.shown == shown)
+    }
 }

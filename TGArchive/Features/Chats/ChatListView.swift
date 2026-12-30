@@ -130,9 +130,12 @@ struct ChatListScreen: View {
         }
     }
 
-    /// The bar less its margins, the switcher's own and the folder button, which take up to 84 and 128 points. The rest is
-    /// to spare: a button that is too wide for the bar does not show at all.
-    private var switcherRoom: CGFloat { max(100, width - (model.folders.isEmpty ? 110 : 160)) }
+    /// The bar less its margins, the switcher's own and the folder button, which take up to 84 and 128 points. An iPad's
+    /// list has the button that hides it there too. The rest is to spare: a button that is too wide for the bar does not
+    /// show at all.
+    private var switcherRoom: CGFloat {
+        max(100, width - (model.folders.isEmpty ? 110 : 160) - (DeviceLayout.isPad ? 52 : 0))
+    }
 
     private var showsArchivedRow: Bool {
         !archived && model.archivedCount > 0 && model.appliedQuery == ChatListModel.Query()
