@@ -14,7 +14,7 @@ struct SignInModelTests {
         return store
     }
 
-    @Test("The token sent is the link's #token= part, or the text as typed; its format is never checked",
+    @Test("The token is the link's #token= part, or the text as typed",
           arguments: [
               ("https://archive.example.com/#token=demo-share-link-not-a-secret", "demo-share-link-not-a-secret"),
               ("https://archive.example.com/prefix/#token=abc&x=1", "abc"),
@@ -25,10 +25,10 @@ struct SignInModelTests {
               ("https://archive.example.com/#token=0f3c\n 9a", "0f3c9a"),
               ("#token=", "#token="),
           ])
-    func tokenValue(_ typed: String, _ sent: String) {
+    func tokenValue(_ typed: String, _ token: String) {
         let model = SignInModel(prefilledToken: nil, username: nil)
         model.token = typed
-        #expect(model.tokenValue == sent)
+        #expect(model.tokenValue == token)
     }
 
     @Test("An empty token, username or password cannot be sent")
@@ -124,6 +124,41 @@ struct SignInModelTests {
         #expect(model.error == nil)
         await model.submit(using: store)
         #expect(server.requests(to: "/auth/token").count == 1)
+    }
+
+    @Test("Text that is no link for this server and no bare token is never sent", arguments: [
+        ("https:/other.example.com/#token=x", SessionError.invalidLink), ("http:/other.example.com/#token=x", .invalidLink),
+        ("htps://other.example.com/#token=x", .invalidLink), ("#token=x", .invalidLink), ("http:8000", .invalidLink),
+        ("https:/other.example.com/ #token=x", .invalidLink), ("https:/other.example.com/#to\nken=x", .invalidLink),
+        ("other.example.com/x", .invalidLink), ("not a token", .invalidLink),
+        ("LINK/#token=a\nhttps://other.example.com/#token=x", .invalidLink),
+        ("LINK/#token=https://other.example.com/#token=x", .invalidLink),
+        ("LINK/#token=a\nhttps://other.example.com/#x=1&token=x", .invalidLink),
+        ("LINK/#token=a&x=1 https://other.example.com/#token=x", .invalidLink),
+        ("other.example.com/#token=x", .otherServer), ("https://other.exam ple.com/#token=x", .otherServer),
+    ])
+    func neitherLinkNorToken(_ typed: String, _ error: SessionError) async throws {
+        let server = MockServer(handler: FakeArchive.handler())
+        let store = try await signInStore(server)
+        let address = server.address.baseURL.absoluteString
+        let model = SignInModel(prefilledToken: typed.replacingOccurrences(of: "LINK", with: address), username: nil)
+        await model.submit(using: store)
+        #expect(model.error == error)
+        #expect(server.requests(to: "/auth/token").isEmpty)
+    }
+
+    @Test("A bare token and a link for this server are sent, also with spaces around them or in the link", arguments: [
+        "abc_X-1.~", "  abc_X-1.~ \n", "LINK/#token=abc_X-1.~", "LINK/ #tok en=abc_X-1.~",
+    ])
+    func tokenOrLink(_ typed: String) async throws {
+        let server = MockServer(handler: FakeArchive.handler())
+        let store = try await signInStore(server)
+        let address = server.address.baseURL.absoluteString
+        let model = SignInModel(prefilledToken: typed.replacingOccurrences(of: "LINK", with: address), username: nil)
+        await model.submit(using: store)
+        let post = try #require(server.requests(to: "/auth/token").first)
+        let body = try JSONSerialization.jsonObject(with: try #require(post.body)) as? [String: String]
+        #expect(body == ["token": "abc_X-1.~"])
     }
 
     @Test("A link that says https is never sent over plain http; one that says http is sent over https")

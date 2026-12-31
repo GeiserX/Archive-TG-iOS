@@ -68,6 +68,8 @@ struct ServerAddressTests {
         #expect(parsed.address.baseURL.absoluteString == "https://example.com/archive")
         #expect(parsed.token == "ab12cd34")
         #expect(ServerAddress.parse("https://two words.com") == nil)
+        // Two links in one: the token of the second would go to the server of the first.
+        #expect(ServerAddress.parse("https://example.com/#token=a\nhttps://other.example.com/#x=1&token=b") == nil)
     }
 
     @Test("A link leads to its own server: host, port and path, whatever the case, and never from https to http", arguments: [

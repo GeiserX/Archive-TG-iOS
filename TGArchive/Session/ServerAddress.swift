@@ -87,7 +87,8 @@ struct ServerAddress: Hashable, Sendable, Codable {
 
     /// Accepts `host`, `host:8000`, `http(s)://host[:port][/prefix]` and a share link
     /// `https://host[/prefix]/#token=VALUE`. The scheme defaults to https. Returns nil for anything else.
-    /// The token is never checked for format: the server only needs a non-empty string.
+    /// The token is not checked for format, but nothing after the `#` may look like a second link: its token would go to
+    /// the server of the first.
     static func parse(_ text: String) -> Parsed? {
         var rest = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // A link copied from a chat or a mail can come with line breaks and spaces in it. A link has none of its own.
@@ -102,6 +103,7 @@ struct ServerAddress: Hashable, Sendable, Codable {
                 let value = pair.dropFirst("token=".count)
                 if !value.isEmpty { token = String(value) }
             }
+            if token != nil, fragment.contains(where: { "/#:".contains($0) }) { return nil }
             rest = String(rest[..<hash])
         }
 
