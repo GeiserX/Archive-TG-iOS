@@ -117,11 +117,8 @@ struct SignOutQuestion: ViewModifier {
     private var isOpenServer: Bool { archive?.isOpenServer == true }
 
     func body(content: Content) -> some View {
-        // An alert, not a confirmation dialog: that one has no Cancel to see, dims its words and stands beside its row.
-        content.alert(
-            isOpenServer ? Text("settings.disconnect.confirm.title \(name)") : Text("settings.signOut.confirm.title \(name)"),
-            isPresented: $isPresented
-        ) {
+        // An alert, not a confirmation dialog: that one has no Cancel to see and stands beside its row.
+        content.alert(Self.words(title, message), isPresented: $isPresented) {
             Button("common.cancel", role: .cancel) {}
             Button(role: .destructive) {
                 guard let archive else { return }
@@ -130,9 +127,17 @@ struct SignOutQuestion: ViewModifier {
                 Text(isOpenServer ? LocalizedStringKey("settings.disconnect") : LocalizedStringKey("settings.signOut"))
             }
             .accessibilityIdentifier("settings.signOut.confirm")
-        } message: {
-            Text(verbatim: message)
         }
+    }
+
+    /// The whole question as the title. iOS draws the message of an alert in a grey below a contrast of 4.5:1, whatever
+    /// style it gets, and a title alone in black or white and in normal weight.
+    static func words(_ title: String, _ message: String) -> Text {
+        Text(verbatim: title + "\n\n" + message)
+    }
+
+    private var title: String {
+        isOpenServer ? String(localized: "settings.disconnect.confirm.title \(name)") : String(localized: "settings.signOut.confirm.title \(name)")
     }
 
     private var message: String {
@@ -164,14 +169,13 @@ struct SignOutOfAllButton: View {
         if store.archives.count > 1 {
             Button("archives.signOutOfAll", role: .destructive) { asks = true }
                 .accessibilityIdentifier("archives.signOutOfAll")
-                .alert(Text("archives.signOutOfAll.title \(store.archives.count)"), isPresented: $asks) {
+                .alert(SignOutQuestion.words(String(localized: "archives.signOutOfAll.title \(store.archives.count)"),
+                                             String(localized: "archives.signOutOfAll.message")), isPresented: $asks) {
                     Button("common.cancel", role: .cancel) {}
                     Button("archives.signOutOfAll", role: .destructive) {
                         Task { @MainActor in await store.signOutOfAll() }
                     }
                     .accessibilityIdentifier("archives.signOutOfAll.confirm")
-                } message: {
-                    Text("archives.signOutOfAll.message")
                 }
         }
     }

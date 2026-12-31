@@ -21,7 +21,7 @@ struct SignOutQuestionTests {
         return try await alert(on: screen)
     }
 
-    @Test("Each question is an alert with a Cancel to see")
+    @Test("Each question is an alert with a Cancel to see, and none of its words in the grey of an alert's message")
     func cancel() async throws {
         let store = await Phone([home.saved("ana"), work.saved("ben")]).launch()
         let one = try await question(about: "id-0", in: store)
@@ -31,6 +31,7 @@ struct SignOutQuestionTests {
         _ = screen.element(title)?.accessibilityActivate()
         for alert in [one, try await alert(on: screen)] {
             #expect(alert.preferredStyle == .alert)
+            #expect((alert.message ?? "").isEmpty && alert.title?.contains("\n\nArchive TG asks") == true, "\(alert.title ?? "")")
             #expect(alert.actions.contains { $0.style == .cancel && $0.title == String(localized: "common.cancel") })
             #expect(alert.actions.contains { $0.style == .destructive })
         }
@@ -42,9 +43,9 @@ struct SignOutQuestionTests {
         let promise = String(localized: key)
         let home = ArchiveServer(isOpen: role == .anonymous)
         let alone = await Phone([home.saved("ana", role: role)]).launch()
-        #expect(try await question(about: "id-0", in: alone).message == promise)
+        #expect(try await question(about: "id-0", in: alone).title?.hasSuffix("?\n\n" + promise) == true)
         let two = await Phone([home.saved("ana", role: role), work.saved("ben")]).launch()
-        let message = try #require(try await question(about: "id-0", in: two).message)
+        let message = try #require(try await question(about: "id-0", in: two).title)
         #expect(!message.contains("next time"), "\(message)")
         #expect(message.contains("Files you saved elsewhere") && message.contains(String(localized: "archives.signOut.othersStay")))
     }
