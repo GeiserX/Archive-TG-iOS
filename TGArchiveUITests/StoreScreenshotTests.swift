@@ -63,21 +63,8 @@ final class StoreScreenshotTests: DemoTestCase {
         element("media.viewer.done").tap()
         goBack()
 
-        // A venue card in a private chat.
-        openChat(titled: "Juniper")
-        let venue = elements(containing: "Elm Street Bakery").firstMatch
-        XCTAssertTrue(scrollThread(downUntil: venue), "no venue in Juniper")
-        // Bring the card to the upper third, so the location and live location under it show too. Hold at the end
-        // of the drag so the thread does not fling on.
-        let screen = app.frame
-        let shift = min(max((venue.frame.minY - screen.minY) / screen.height - 0.22, -0.4), 0.4)
-        if abs(shift) > 0.05 {
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5 + shift / 2))
-            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5 - shift / 2))
-            start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.5)
-        }
-        XCTAssertTrue(venue.isHittable, "the venue card left the screen")
-        settle()
+        // A venue card in a private chat, with the location and live location under it.
+        settleLocations()
         shoot("location")
         goBack()
 
@@ -108,10 +95,7 @@ final class StoreScreenshotTests: DemoTestCase {
         element("media.viewer.done").tap()
 
         // A private chat with a venue, a location and a live location.
-        openChat(titled: "Juniper")
-        let venue = elements(containing: "Elm Street Bakery").firstMatch
-        XCTAssertTrue(scrollThread(downUntil: venue), "no venue in Juniper")
-        settle()
+        settleLocations()
         shoot("location")
 
         // Search results, with a hit open at its message.
@@ -144,10 +128,59 @@ final class StoreScreenshotTests: DemoTestCase {
         shoot("topics")
     }
 
+    /// Opens the chat with the location cards and settles. The app asks for a map once per opening, so one that a slow
+    /// machine did not get in time comes only when the chat is opened again: up to three times in all.
+    private func settleLocations(file: StaticString = #filePath, line: UInt = #line) {
+        showLocations(file: file, line: line)
+        for _ in 0..<2 {
+            guard gap(after: 45) != nil else { return }
+            if isPad {
+                // The chat sits beside the list, and only another one takes its place.
+                openChat(titled: "Weekend Hikers", file: file, line: line)
+                XCTAssertTrue(elements(containing: "Elm Street Bakery").firstMatch.waitForNonExistence(timeout: serverAnswer),
+                              "Juniper stays open", file: file, line: line)
+            } else {
+                goBack(file: file, line: line)
+            }
+            showLocations(file: file, line: line)
+        }
+        settle(file: file, line: line)
+    }
+
+    /// Opens the chat with the location cards at the venue.
+    private func showLocations(file: StaticString, line: UInt) {
+        openChat(titled: "Juniper", file: file, line: line)
+        // On an iPad the messages of the chat before are still there for a moment.
+        XCTAssertTrue(app.navigationBars["Juniper Vale"].waitForExistence(timeout: serverAnswer), "Juniper did not open",
+                      file: file, line: line)
+        XCTAssertTrue(elements(prefixed: "message.").firstMatch.waitForExistence(timeout: serverAnswer),
+                      "Juniper shows no message", file: file, line: line)
+        let venue = elements(containing: "Elm Street Bakery").firstMatch
+        XCTAssertTrue(scrollThread(downUntil: venue), "no venue in Juniper", file: file, line: line)
+        guard !isPad else { return }
+        // Bring the card to the upper third, so the location and live location under it show too. Hold at the end
+        // of the drag so the thread does not fling on.
+        let screen = app.frame
+        let shift = min(max((venue.frame.minY - screen.minY) / screen.height - 0.22, -0.4), 0.4)
+        if abs(shift) > 0.05 {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5 + shift / 2))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5 - shift / 2))
+            start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.5)
+        }
+        XCTAssertTrue(venue.isHittable, "the venue card left the screen", file: file, line: line)
+    }
+
     /// Waits until every photo, avatar and map on the screen is drawn and nothing moves, and fails when one does not come,
     /// so that no picture with a gap reaches the store.
     private func settle(file: StaticString = #filePath, line: UInt = #line) {
-        let deadline = Date().addingTimeInterval(90)
+        if let gap = gap(after: 90) {
+            XCTFail("the screen is not complete after 90 s: \(gap)", file: file, line: line)
+        }
+    }
+
+    /// Nil as soon as the screen is complete and still, otherwise what is wrong with it after `limit`.
+    private func gap(after limit: TimeInterval) -> String? {
+        let deadline = Date().addingTimeInterval(limit)
         var calmSince: Date?
         var last: Data?
         var missing = ""
@@ -157,9 +190,9 @@ final class StoreScreenshotTests: DemoTestCase {
             let shot = XCUIScreen.main.screenshot().pngRepresentation
             if !missing.isEmpty || shot != last { calmSince = nil } else if calmSince == nil { calmSince = Date() }
             last = shot
-            if let calmSince, Date().timeIntervalSince(calmSince) >= 1 { return }
+            if let calmSince, Date().timeIntervalSince(calmSince) >= 1 { return nil }
         } while Date() < deadline
-        XCTFail("the screen is not complete after 90 s: \(missing.isEmpty ? "it still changes" : missing)", file: file, line: line)
+        return missing.isEmpty ? "it still changes" : missing
     }
 
     /// Empty when the screen is complete.
