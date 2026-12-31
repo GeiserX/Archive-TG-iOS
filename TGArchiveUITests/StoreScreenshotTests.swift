@@ -128,7 +128,7 @@ final class StoreScreenshotTests: DemoTestCase {
         shoot("topics")
     }
 
-    /// Opens the chat with the location cards and settles. The app asks for a map once per opening, so one that a slow
+    /// Opens the chat with the location cards and settles. The app asks for a picture once per opening: one that a slow
     /// machine did not get in time comes only when the chat is opened again: up to three times in all.
     private func settleLocations(file: StaticString = #filePath, line: UInt = #line) {
         showLocations(file: file, line: line)
@@ -211,31 +211,36 @@ final class StoreScreenshotTests: DemoTestCase {
         if frames(app.activityIndicators).contains(where: { $0.intersects(screen) }) {
             return "a page"
         }
-        // Only the live location has a map from Apple in the demo, and SwiftUI does not say when it is drawn. The empty grid
-        // has 22 colours, as has a map without its names and places, and a complete one has 36 or more.
+        // Only the live location has a map from Apple in the demo, and SwiftUI does not say when it is drawn. One colour
+        // covers 82 % or more of its empty grid and 47 % at most of a drawn map, with or without street names.
         for card in frames(elements(containing: "Last position")) where card.height > 100 {
             var map = card
             map.size.height = 140
-            if map.intersects(screen), colours(at: map) < 30 { return "a map" }
+            if map.intersects(screen), plainShare(of: map) > 0.65 { return "a map" }
         }
         return ""
     }
 
-    /// How many colours cover at least a thousandth of an area of the screen each, with 16 steps to a channel.
-    private func colours(at area: CGRect) -> Int {
-        guard let screen = XCUIScreen.main.screenshot().image.cgImage else { return 0 }
+    /// How much of an area of the screen has its most common colour, give or take 12 of the 255 steps of each channel.
+    /// 1 when there is no picture of it.
+    private func plainShare(of area: CGRect) -> Double {
+        guard let screen = XCUIScreen.main.screenshot().image.cgImage else { return 1 }
         let scale = CGFloat(screen.width) / app.frame.width
         let pixels = area.intersection(app.frame).applying(CGAffineTransform(scaleX: scale, y: scale)).integral
-        guard let image = screen.cropping(to: pixels) else { return 0 }
+        guard let image = screen.cropping(to: pixels) else { return 1 }
         var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
         CGContext(data: &bytes, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?
             .draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         var counts: [Int: Int] = [:]
         for index in stride(from: 0, to: bytes.count, by: 4) {
-            counts[Int(bytes[index] >> 4) << 8 | Int(bytes[index + 1] >> 4) << 4 | Int(bytes[index + 2] >> 4), default: 0] += 1
+            counts[Int(bytes[index]) << 16 | Int(bytes[index + 1]) << 8 | Int(bytes[index + 2]), default: 0] += 1
         }
-        return counts.values.count { $0 * 1000 >= image.width * image.height }
+        guard let common = counts.max(by: { $0.value < $1.value })?.key else { return 1 }
+        let near = counts.filter { colour, _ in
+            [16, 8, 0].allSatisfy { abs((colour >> $0 & 255) - (common >> $0 & 255)) <= 12 }
+        }
+        return Double(near.values.reduce(0, +)) / Double(image.width * image.height)
     }
 
     private func shoot(_ name: String) {
