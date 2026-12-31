@@ -443,15 +443,17 @@ extension XCUIApplication {
         settingsTab.tap()
         let signOut = any["settings.signOut"].firstMatch
         XCTAssertTrue(signOut.waitForExistence(timeout: 10) || rows.firstMatch.exists, file: file, line: line)
-        for _ in 0..<8 where !(signOut.exists && signOut.isHittable) {
-            collectionViews.firstMatch.swipeUp()
+        // The form ends above the tabs of an iPhone, and a row can be cut there until it is scrolled up.
+        func isWhole() -> Bool {
+            signOut.exists && signOut.isHittable
+                && (UIDevice.current.userInterfaceIdiom == .pad || signOut.frame.maxY <= settingsTab.frame.minY)
         }
+        for _ in 0..<8 where !isWhole() { collectionViews.firstMatch.swipeUp() }
         if all.exists {
             signOutOfAll(file: file, line: line)
             return true
         }
-        XCTAssertTrue(UIDevice.current.userInterfaceIdiom == .pad || signOut.frame.maxY <= settingsTab.frame.minY,
-                      "the tabs cover Sign Out", file: file, line: line)
+        XCTAssertTrue(isWhole(), "the tabs cover Sign Out", file: file, line: line)
         signOut.tap()
         let confirm = buttons.matching(identifier: "settings.signOut.confirm").firstMatch
         guard confirm.waitForExistence(timeout: 10) else {
