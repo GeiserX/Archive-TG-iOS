@@ -117,8 +117,6 @@ struct SettingsView: View {
                     }
                     .disabled(model.isSigningOut)
                     .accessibilityIdentifier("settings.signOut")
-                    // On the button, not the form: an iPad shows the question in a popover that points at the
-                    // row it came from. An iPhone shows it from the bottom either way.
                     .signOutQuestion(about: archive, name: name, isPresented: $confirmingSignOut)
 
                     if !session.isDemo { SignOutOfAllButton() }
@@ -130,6 +128,7 @@ struct SettingsView: View {
                 }
             }
             .readableContentWidth()
+            .clearOfTheTabs()
             .navigationTitle(Text("settings.title"))
             .navigationBarTitleDisplayMode(titleIsInForm ? .inline : .automatic)
             .errorBanner(model.error, retry: reload)

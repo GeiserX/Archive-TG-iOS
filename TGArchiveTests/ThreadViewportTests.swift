@@ -95,6 +95,38 @@ struct ThreadViewportTests {
         #expect(isKept, "the reader lost the place, by \(offset(in: screen) ?? .infinity)")
     }
 
+    /// A thread that fits on the upright screen and not on the turned one.
+    @Test("A short chat keeps its newest message in view on each turn")
+    func resizeAShortThread() async throws {
+        let server = MockServer { request in
+            guard request.path == "/api/chats/r/messages" else { return .init(status: 404) }
+            return .json("[" + (1...12).reversed().map {
+                #"{"id": \#($0), "date": "2026-02-01T10:\#($0 + 10):00Z", "sender_id": 1, "text": "Note \#($0 + 100)"}"#
+            }.joined(separator: ",") + "]")
+        }
+        let client = APIClient(server: server.address, cookie: nil, configuration: MockServer.configuration(), cache: MockServer.cache())
+        let session = Session(stored: StoredSession(server: server.address, cookie: nil, cookieExpires: nil, username: nil,
+                                                    role: .anonymous, noDownload: false), client: client)
+        let screen = try HostedScreen(NavigationStack { ChatView(session: session, ref: "r", title: "Short") }
+            .environment(FakeArchive.store(vault: MemoryVault())))
+        defer { withExtendedLifetime(server) {} }
+        func newest() -> CGRect? { screen.element { $0.contains("Note 112") }?.accessibilityFrame }
+        func isInView(_ screen: HostedScreen) -> Bool {
+            newest().map { $0.maxY <= screen.window.frame.height + 1 && $0.minY > 0 } ?? false
+        }
+        #expect(await screen.waitUntilItStays(isInView))
+        let thread = try #require(screen.views(UIScrollView.self).first)
+        #expect(thread.contentSize.height < thread.bounds.height, "the thread does not fit upright")
+        for turn in 1...4 {
+            let before = screen.views(UIScrollView.self).first
+            screen.window.frame.size = CGSize(width: screen.window.frame.height, height: screen.window.frame.width)
+            screen.window.layoutIfNeeded()
+            #expect(await screen.wait { $0.views(UIScrollView.self).first.map { $0 !== before } ?? false }, "no new scroll view")
+            #expect(await screen.waitUntilItStays(for: .seconds(1.5), isInView),
+                    "turn \(turn): the newest message is at \(String(describing: newest())) of \(screen.window.frame.height)")
+        }
+    }
+
     /// Rows that one scroll of a new scroll view does not reach: a photo of an album, which exists only once its row is
     /// drawn, and one that the stack looks for in the wrong place while it has not drawn the rows before it.
     @Test("A reader far up in the thread stays there on a turn", arguments: [

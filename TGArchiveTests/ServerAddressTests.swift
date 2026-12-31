@@ -36,7 +36,8 @@ struct ServerAddressTests {
     }
 
     @Test("Rejected input", arguments: ["", "   ", "ftp://example.com", "https://", "http:///path", "two words.com",
-                                        "mailto:someone@example.com://x"])
+                                        "mailto:someone@example.com://x",
+                                        "http:", "https:", " HTTP: ", "http:/", "http:/archive.example.com", "https:archive.example.com"])
     func rejected(_ text: String) {
         #expect(ServerAddress.parse(text) == nil)
     }
@@ -67,6 +68,8 @@ struct ServerAddressTests {
         #expect(parsed.address.baseURL.absoluteString == "https://example.com/archive")
         #expect(parsed.token == "ab12cd34")
         #expect(ServerAddress.parse("https://two words.com") == nil)
+        // Two links in one: the token of the second would go to the server of the first.
+        #expect(ServerAddress.parse("https://example.com/#token=a\nhttps://other.example.com/#x=1&token=b") == nil)
     }
 
     @Test("A link leads to its own server: host, port and path, whatever the case, and never from https to http", arguments: [
@@ -114,5 +117,13 @@ struct ServerAddressTests {
     ])
     func hostAndPort(_ typed: String, _ shown: String) throws {
         #expect(try #require(ServerAddress.parse(typed)).address.hostAndPort == shown)
+    }
+
+    @Test("Plain http shows its scheme, and an IPv6 address its brackets", arguments: [
+        ("http://archive.local:8000/x", "http://archive.local:8000"), ("http://example.com:80", "http://example.com"),
+        ("https://example.com", "example.com"), ("http://[fd00::1]", "http://[fd00::1]"), ("http://[fd00::1]:8000", "http://[fd00::1]:8000"),
+    ])
+    func shown(_ typed: String, _ shown: String) throws {
+        #expect(try #require(ServerAddress.parse(typed)).address.shown == shown)
     }
 }

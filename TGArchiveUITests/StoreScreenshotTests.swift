@@ -39,7 +39,7 @@ final class StoreScreenshotTests: DemoTestCase {
     /// The iPhone set: the chat list, a thread, a photo, a location card, search results.
     private func phoneScreenshots() throws {
         // The chat list, with its avatars loaded.
-        XCTAssertTrue(elements(prefixed: "chat.row.").firstMatch.waitForExistence(timeout: 20))
+        XCTAssertTrue(elements(prefixed: "chat.row.").firstMatch.waitForExistence(timeout: serverAnswer))
         settle()
         shoot("chats")
 
@@ -57,27 +57,14 @@ final class StoreScreenshotTests: DemoTestCase {
 
         // The photo, full screen.
         photo.tap()
-        XCTAssertTrue(element("media.viewer.photo").waitForExistence(timeout: 20))
+        XCTAssertTrue(element("media.viewer.photo").waitForExistence(timeout: serverAnswer))
         settle()
         shoot("photo")
         element("media.viewer.done").tap()
         goBack()
 
-        // A venue card in a private chat.
-        openChat(titled: "Juniper")
-        let venue = elements(containing: "Elm Street Bakery").firstMatch
-        XCTAssertTrue(scrollThread(downUntil: venue), "no venue in Juniper")
-        // Bring the card to the upper third, so the location and live location under it show too. Hold at the end
-        // of the drag so the thread does not fling on.
-        let screen = app.frame
-        let shift = min(max((venue.frame.minY - screen.minY) / screen.height - 0.22, -0.4), 0.4)
-        if abs(shift) > 0.05 {
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5 + shift / 2))
-            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5 - shift / 2))
-            start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.5)
-        }
-        XCTAssertTrue(venue.isHittable, "the venue card left the screen")
-        settle()
+        // A venue card in a private chat, with the location and live location under it.
+        settleLocations()
         shoot("location")
         goBack()
 
@@ -87,7 +74,7 @@ final class StoreScreenshotTests: DemoTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap()
         field.typeText("trail\n")
-        XCTAssertTrue(elements(prefixed: "search.row.").firstMatch.waitForExistence(timeout: 20))
+        XCTAssertTrue(elements(prefixed: "search.row.").firstMatch.waitForExistence(timeout: serverAnswer))
         settle()
         shoot("search")
     }
@@ -95,23 +82,20 @@ final class StoreScreenshotTests: DemoTestCase {
     /// The iPad set, each with the list beside what it opened: a thread with photos, a photo, a chat with
     /// location cards, search results with a hit open, a forum's topics with a topic open.
     private func padScreenshots() throws {
-        XCTAssertTrue(elements(prefixed: "chat.row.").firstMatch.waitForExistence(timeout: 20))
+        XCTAssertTrue(elements(prefixed: "chat.row.").firstMatch.waitForExistence(timeout: serverAnswer))
         openChat(titled: "Weekend Hikers")
         settle()
         shoot("chats")
 
         // The newest photo in the thread, full screen.
         try photoClearOfTheTabs().tap()
-        XCTAssertTrue(element("media.viewer.photo").waitForExistence(timeout: 20))
+        XCTAssertTrue(element("media.viewer.photo").waitForExistence(timeout: serverAnswer))
         settle()
         shoot("photo")
         element("media.viewer.done").tap()
 
         // A private chat with a venue, a location and a live location.
-        openChat(titled: "Juniper")
-        let venue = elements(containing: "Elm Street Bakery").firstMatch
-        XCTAssertTrue(scrollThread(downUntil: venue), "no venue in Juniper")
-        settle()
+        settleLocations()
         shoot("location")
 
         // Search results, with a hit open at its message.
@@ -121,9 +105,9 @@ final class StoreScreenshotTests: DemoTestCase {
         field.tap()
         field.typeText("trail\n")
         let hit = elements(prefixed: "search.row.").firstMatch
-        XCTAssertTrue(hit.waitForExistence(timeout: 20))
+        XCTAssertTrue(hit.waitForExistence(timeout: serverAnswer))
         hit.tap()
-        XCTAssertTrue(elements(prefixed: "message.").firstMatch.waitForExistence(timeout: 20))
+        XCTAssertTrue(elements(prefixed: "message.").firstMatch.waitForExistence(timeout: serverAnswer))
         settle()
         shoot("search")
 
@@ -137,17 +121,66 @@ final class StoreScreenshotTests: DemoTestCase {
         forum.tap()
         settle()
         let topic = elements(prefixed: "topic.row.").firstMatch
-        XCTAssertTrue(topic.exists, "Maker Space shows no topic")
+        XCTAssertTrue(topic.waitForExistence(timeout: serverAnswer), "Maker Space shows no topic")
         topic.tap()
-        XCTAssertTrue(elements(prefixed: "message.").firstMatch.waitForExistence(timeout: 20))
+        XCTAssertTrue(elements(prefixed: "message.").firstMatch.waitForExistence(timeout: serverAnswer))
         settle()
         shoot("topics")
+    }
+
+    /// Opens the chat with the location cards and settles. The app asks for a picture once per opening: one that a slow
+    /// machine did not get in time comes only when the chat is opened again: up to three times in all.
+    private func settleLocations(file: StaticString = #filePath, line: UInt = #line) {
+        showLocations(file: file, line: line)
+        for _ in 0..<2 {
+            guard gap(after: 45) != nil else { return }
+            if isPad {
+                // The chat sits beside the list, and only another one takes its place.
+                openChat(titled: "Weekend Hikers", file: file, line: line)
+                XCTAssertTrue(elements(containing: "Elm Street Bakery").firstMatch.waitForNonExistence(timeout: serverAnswer),
+                              "Juniper stays open", file: file, line: line)
+            } else {
+                goBack(file: file, line: line)
+            }
+            showLocations(file: file, line: line)
+        }
+        settle(file: file, line: line)
+    }
+
+    /// Opens the chat with the location cards at the venue.
+    private func showLocations(file: StaticString, line: UInt) {
+        openChat(titled: "Juniper", file: file, line: line)
+        // On an iPad the messages of the chat before are still there for a moment.
+        XCTAssertTrue(app.navigationBars["Juniper Vale"].waitForExistence(timeout: serverAnswer), "Juniper did not open",
+                      file: file, line: line)
+        XCTAssertTrue(elements(prefixed: "message.").firstMatch.waitForExistence(timeout: serverAnswer),
+                      "Juniper shows no message", file: file, line: line)
+        let venue = elements(containing: "Elm Street Bakery").firstMatch
+        XCTAssertTrue(scrollThread(downUntil: venue), "no venue in Juniper", file: file, line: line)
+        guard !isPad else { return }
+        // Bring the card to the upper third, so the location and live location under it show too. Hold at the end
+        // of the drag so the thread does not fling on.
+        let screen = app.frame
+        let shift = min(max((venue.frame.minY - screen.minY) / screen.height - 0.22, -0.4), 0.4)
+        if abs(shift) > 0.05 {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5 + shift / 2))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5 - shift / 2))
+            start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.5)
+        }
+        XCTAssertTrue(venue.isHittable, "the venue card left the screen", file: file, line: line)
     }
 
     /// Waits until every photo, avatar and map on the screen is drawn and nothing moves, and fails when one does not come,
     /// so that no picture with a gap reaches the store.
     private func settle(file: StaticString = #filePath, line: UInt = #line) {
-        let deadline = Date().addingTimeInterval(90)
+        if let gap = gap(after: 90) {
+            XCTFail("the screen is not complete after 90 s: \(gap)", file: file, line: line)
+        }
+    }
+
+    /// Nil as soon as the screen is complete and still, otherwise what is wrong with it after `limit`.
+    private func gap(after limit: TimeInterval) -> String? {
+        let deadline = Date().addingTimeInterval(limit)
         var calmSince: Date?
         var last: Data?
         var missing = ""
@@ -157,9 +190,9 @@ final class StoreScreenshotTests: DemoTestCase {
             let shot = XCUIScreen.main.screenshot().pngRepresentation
             if !missing.isEmpty || shot != last { calmSince = nil } else if calmSince == nil { calmSince = Date() }
             last = shot
-            if let calmSince, Date().timeIntervalSince(calmSince) >= 1 { return }
+            if let calmSince, Date().timeIntervalSince(calmSince) >= 1 { return nil }
         } while Date() < deadline
-        XCTFail("the screen is not complete after 90 s: \(missing.isEmpty ? "it still changes" : missing)", file: file, line: line)
+        return missing.isEmpty ? "it still changes" : missing
     }
 
     /// Empty when the screen is complete.
@@ -178,31 +211,36 @@ final class StoreScreenshotTests: DemoTestCase {
         if frames(app.activityIndicators).contains(where: { $0.intersects(screen) }) {
             return "a page"
         }
-        // Only the live location has a map from Apple in the demo, and SwiftUI does not say when it is drawn. The empty grid
-        // has 22 colours, as has a map without its names and places, and a complete one has 36 or more.
+        // Only the live location has a map from Apple in the demo, and SwiftUI does not say when it is drawn. One colour
+        // covers 82 % or more of its empty grid and 47 % at most of a drawn map, with or without street names.
         for card in frames(elements(containing: "Last position")) where card.height > 100 {
             var map = card
             map.size.height = 140
-            if map.intersects(screen), colours(at: map) < 30 { return "a map" }
+            if map.intersects(screen), plainShare(of: map) > 0.65 { return "a map" }
         }
         return ""
     }
 
-    /// How many colours cover at least a thousandth of an area of the screen each, with 16 steps to a channel.
-    private func colours(at area: CGRect) -> Int {
-        guard let screen = XCUIScreen.main.screenshot().image.cgImage else { return 0 }
+    /// How much of an area of the screen has its most common colour, give or take 12 of the 255 steps of each channel.
+    /// 1 when there is no picture of it.
+    private func plainShare(of area: CGRect) -> Double {
+        guard let screen = XCUIScreen.main.screenshot().image.cgImage else { return 1 }
         let scale = CGFloat(screen.width) / app.frame.width
         let pixels = area.intersection(app.frame).applying(CGAffineTransform(scaleX: scale, y: scale)).integral
-        guard let image = screen.cropping(to: pixels) else { return 0 }
+        guard let image = screen.cropping(to: pixels) else { return 1 }
         var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
         CGContext(data: &bytes, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?
             .draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         var counts: [Int: Int] = [:]
         for index in stride(from: 0, to: bytes.count, by: 4) {
-            counts[Int(bytes[index] >> 4) << 8 | Int(bytes[index + 1] >> 4) << 4 | Int(bytes[index + 2] >> 4), default: 0] += 1
+            counts[Int(bytes[index]) << 16 | Int(bytes[index + 1]) << 8 | Int(bytes[index + 2]), default: 0] += 1
         }
-        return counts.values.count { $0 * 1000 >= image.width * image.height }
+        guard let common = counts.max(by: { $0.value < $1.value })?.key else { return 1 }
+        let near = counts.filter { colour, _ in
+            [16, 8, 0].allSatisfy { abs((colour >> $0 & 255) - (common >> $0 & 255)) <= 12 }
+        }
+        return Double(near.values.reduce(0, +)) / Double(image.width * image.height)
     }
 
     private func shoot(_ name: String) {

@@ -54,6 +54,7 @@ struct ChatListScreen: View {
     @State private var search = ""
     @FocusState private var isTyping: Bool
     @State private var folderID: Int?
+    @State private var width: CGFloat = 0
 
     init(session: Session, archived: Bool) {
         self.session = session
@@ -101,12 +102,13 @@ struct ChatListScreen: View {
         .closesKeyboardOnReturn()
         .toolbar {
             if !archived, !session.isDemo, let store, store.archives.count > 1 {
-                ToolbarItem(placement: .topBarLeading) { ArchiveSwitcher() }
+                ToolbarItem(placement: .topBarLeading) { ArchiveSwitcher(room: switcherRoom) }
             }
             if !archived && !model.folders.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) { folderMenu }
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .refreshable { await model.refresh() }
         .onChange(of: model.chats) { _, chats in knownChats?.add(chats) }
         .task(id: query) {
@@ -126,6 +128,13 @@ struct ChatListScreen: View {
                 await model.refresh()
             }
         }
+    }
+
+    /// The bar less its margins, the switcher's own and the folder button, which take up to 84 and 128 points. An iPad's
+    /// list has the button that hides it there too. The rest is to spare: a button that is too wide for the bar does not
+    /// show at all.
+    private var switcherRoom: CGFloat {
+        max(100, width - (model.folders.isEmpty ? 110 : 160) - (DeviceLayout.isPad ? 52 : 0))
     }
 
     private var showsArchivedRow: Bool {

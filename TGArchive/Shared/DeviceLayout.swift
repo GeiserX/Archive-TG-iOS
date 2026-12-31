@@ -38,6 +38,12 @@ extension View {
         modifier(PadScrollEdge())
     }
 
+    /// Keeps the rows of a form out from under the tabs, where they can be neither read nor tapped. On an iPhone the form
+    /// ends above the tab bar; on an iPad, where the tabs float at the top, it gets the solid edge of the other lists.
+    func clearOfTheTabs() -> some View {
+        modifier(ClearOfTheTabs())
+    }
+
     /// On an iPad, keeps a scrolling form at most `maxWidth` points wide, centred, while its background and
     /// scroll indicator still reach the window's edges. Does nothing on an iPhone.
     func readableContentWidth(_ maxWidth: CGFloat = ReadableWidth.form) -> some View {
@@ -59,6 +65,19 @@ private struct ReadableContentWidth: ViewModifier {
                 }
         } else {
             content
+        }
+    }
+}
+
+private struct ClearOfTheTabs: ViewModifier {
+    func body(content: Content) -> some View {
+        if DeviceLayout.isPad {
+            content.padScrollEdge()
+        } else {
+            // A form that touches the safe area's edge goes on under the bar, so this one ends a point before it.
+            content
+                .padding(.bottom, 1)
+                .background(Color(.systemGroupedBackground), ignoresSafeAreaEdges: .all)
         }
     }
 }

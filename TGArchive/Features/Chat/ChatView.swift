@@ -710,7 +710,8 @@ final class OlderPagePin {
         /// It can scroll no further up, or down, or is past that already. A thread shorter than the screen can do neither.
         var isAtTop = false
         var isAtEnd = false
-        /// The last message rests at the bottom, with or without the thread's padding of 8 points under it.
+        /// The last message rests at the bottom, with or without the thread's padding of 8 points under it. In a thread that
+        /// fits on the screen it always does: a scroll to it there can leave the offset above the top.
         var isAtNewest = false
         /// The newest message is more than a screen below.
         var isFarFromEnd = false
@@ -796,7 +797,7 @@ private extension OlderPagePin.Look {
         let end = max(top, top + geometry.contentSize.height - geometry.containerSize.height)
         self.init(placement: placement, offset: geometry.contentOffset.y,
                   isAtTop: geometry.contentOffset.y < top + 1, isAtEnd: geometry.contentOffset.y > end - 1,
-                  isAtNewest: geometry.contentOffset.y > end - 9,
+                  isAtNewest: geometry.contentOffset.y > end - 9 || geometry.contentSize.height <= geometry.containerSize.height,
                   isFarFromEnd: geometry.contentSize.height - geometry.visibleRect.maxY > geometry.containerSize.height)
     }
 }

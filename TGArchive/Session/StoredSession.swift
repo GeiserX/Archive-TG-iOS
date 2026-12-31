@@ -41,6 +41,12 @@ struct StoredSession: Codable, Hashable, Sendable {
         }
     }
 
+    /// Whether someone can have typed `name` for this login: the server can write it in another case, or not say it.
+    func canBe(_ name: String) -> Bool {
+        guard role == .master || role == .viewer else { return false }
+        return accountName.map { $0.caseInsensitiveCompare(name) == .orderedSame } ?? true
+    }
+
     /// The label the owner gave a share link, from the `token:<label>` username the server reports.
     var linkLabel: String? {
         guard role == .token, var name = username else { return nil }

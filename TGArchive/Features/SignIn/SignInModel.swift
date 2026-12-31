@@ -37,9 +37,14 @@ final class SignInModel {
         self.form = form
     }
 
-    /// The token to send: the `#token=` part of a pasted link, otherwise the text as typed, without line breaks. Its
-    /// format is never checked; the server only needs a non-empty string.
+    /// The token: the `#token=` part of a pasted link, otherwise the text as typed, without line breaks. `submit` sends
+    /// it only when it can be a bare token.
     var tokenValue: String? { link?.token ?? token.filter { !$0.isNewline }.nonBlank }
+
+    /// A token of the server has none of these. A link, a part of one and an address have.
+    private static func isBareToken(_ text: String) -> Bool {
+        !text.contains { $0.isWhitespace || "/#:".contains($0) }
+    }
 
     /// The typed text as a share link.
     private var link: ServerAddress.Parsed? {
@@ -93,6 +98,11 @@ final class SignInModel {
                 // Its token means nothing to another server, and one for https must not go over plain http.
                 if let link, let server = form?.server ?? store.signInServer, !server.isServer(of: link) {
                     error = .otherServer
+                    return
+                }
+                // Anything else can hold the token of another server: a damaged link, or two links in one.
+                if !Self.isBareToken(tokenValue) {
+                    error = .invalidLink
                     return
                 }
                 try await store.signIn(token: tokenValue, from: form)

@@ -7,7 +7,7 @@ final class ShareLinkTests: DemoTestCase {
         signIn(token: Demo.shareToken)
 
         let rows = elements(prefixed: "chat.row.")
-        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 20))
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: serverAnswer))
         let chats = try identifiers(prefixed: "chat.row.")
         XCTAssertEqual(chats.count, 1, "the demo's share link opens one chat: \(chats)")
         XCTAssertTrue(rows.firstMatch.label.contains("Weekend Hikers"), rows.firstMatch.label)

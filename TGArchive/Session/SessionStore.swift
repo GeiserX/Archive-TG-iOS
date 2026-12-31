@@ -287,6 +287,8 @@ final class SessionStore {
         importOldLogin()
         if list.isRebuildDue { rebuild() } else { deleteUnlisted() }
         readRecords()
+        // What a sign-out left when the app was closed in the middle of it, or in an older version.
+        forgetUnused()
         await resume()
     }
 
@@ -396,6 +398,7 @@ final class SessionStore {
             rows[id] = SavedArchive(id: id, record: record)
             if isOver(record, id: id) { removeCookie(of: id) }
         }
+        forgetUnused()
     }
 
     /// After a write that nobody could check, the settings can hold a newer list than the one here. It is taken over before
@@ -901,12 +904,15 @@ final class SessionStore {
         rows[id] = SavedArchive(id: id, record: record)
         turn += 1
         let mine = turn
+        let gone = old.compactMap { rows[$0]?.login }
         for id in old {
             rows[id] = nil
             deleteRecord(id)
         }
         signOutUnconfirmed.removeAll { $0.server == record.server }
         remember(record.server, username: username ?? record.accountName)
+        // A share link and an open server have no name, so one of an earlier login on the same server can still be there.
+        if username == nil, record.accountName == nil { forgetUnused(after: gone) }
         // It is saved, so a cancel that comes now is too late: the flow is over before anything is waited for.
         adding = nil
         signInRow = nil
@@ -993,8 +999,25 @@ final class SessionStore {
             return false
         }
         if written == .no { update(evenUnsaved: true, change) }
-        rows[id] = nil
+        let gone = rows.removeValue(forKey: id)?.login
+        forgetUnused(after: [gone].compactMap(\.self))
         return true
+    }
+
+    /// With archives left, only the address and the username of one of them are kept to fill in. After the last one they
+    /// stay for the next sign-in. One that this device does not give now can be the one that they belong to, so then they
+    /// wait for it, unless they are of a login that was just signed out or replaced. Another name than its own is not.
+    private func forgetUnused(after gone: [StoredSession] = []) {
+        guard !list.ids.isEmpty else { return }
+        let isAllRead = list.importDue == nil && !list.isRebuildDue && list.ids.allSatisfy { rows[$0]?.login != nil }
+        let last = defaults.string(forKey: Keys.lastUsername)
+        guard isAllRead || gone.contains(where: { isLast($0.server) && (last.map($0.canBe) ?? true) }) else { return }
+        let there = list.ids.compactMap { rows[$0]?.login }.filter { isLast($0.server) }
+        // Each on its own: an app closed between the two finishes at the next launch.
+        if let last, !there.contains(where: { $0.canBe(last) }) {
+            defaults.removeObject(forKey: Keys.lastUsername)
+        }
+        if there.isEmpty, defaults.string(forKey: Keys.lastServer) != nil { defaults.removeObject(forKey: Keys.lastServer) }
     }
 
     /// Ends a saved login without opening it. Only its own server is asked, and only when there is a session to end.

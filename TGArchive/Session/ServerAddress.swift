@@ -33,6 +33,12 @@ struct ServerAddress: Hashable, Sendable, Codable {
         return host.contains(":") ? "[\(host)]:\(port)" : "\(host):\(port)"
     }
 
+    /// The same, with http:// in front where nothing is encrypted.
+    var shown: String {
+        if isHTTPS { return hostAndPort }
+        return "http://" + (hostAndPort == host && host.contains(":") ? "[\(host)]" : hostAndPort)
+    }
+
     var isHTTPS: Bool { baseURL.scheme == "https" }
 
     /// Whether a share link leads here, so that its token may be sent here: the same host, port and path. A link that says
@@ -81,7 +87,8 @@ struct ServerAddress: Hashable, Sendable, Codable {
 
     /// Accepts `host`, `host:8000`, `http(s)://host[:port][/prefix]` and a share link
     /// `https://host[/prefix]/#token=VALUE`. The scheme defaults to https. Returns nil for anything else.
-    /// The token is never checked for format: the server only needs a non-empty string.
+    /// The token is not checked for format, but nothing after the `#` may look like a second link: its token would go to
+    /// the server of the first.
     static func parse(_ text: String) -> Parsed? {
         var rest = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // A link copied from a chat or a mail can come with line breaks and spaces in it. A link has none of its own.
@@ -96,6 +103,7 @@ struct ServerAddress: Hashable, Sendable, Codable {
                 let value = pair.dropFirst("token=".count)
                 if !value.isEmpty { token = String(value) }
             }
+            if token != nil, fragment.contains(where: { "/#:".contains($0) }) { return nil }
             rest = String(rest[..<hash])
         }
 
@@ -103,7 +111,8 @@ struct ServerAddress: Hashable, Sendable, Codable {
         let hasScheme = lowered.hasPrefix("http://") || lowered.hasPrefix("https://")
         if hasScheme {
             // Kept as typed; the scheme is lowercased below.
-        } else if rest.contains("://") {
+        } else if rest.contains("://") || lowered.hasPrefix("http:") || lowered.hasPrefix("https:") {
+            // Half a scheme: with https:// in front of it, "http" would be read as the name of a host.
             return nil
         } else {
             rest = "https://" + rest

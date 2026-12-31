@@ -708,6 +708,134 @@ struct ArchivesTests {
         }
     }
 
+    @Test("R8: with others left, nothing of a signed-out archive stays to fill in, open or not, nor after a launch")
+    func signOutForgets() async throws {
+        for isOpen in [true, false] {
+            let phone = two()
+            phone.defaults.set(home.url, forKey: "lastServer")
+            phone.defaults.set("ana", forKey: "lastUsername")
+            let store = await phone.launch()
+            if !isOpen { await store.sessionEnded() }
+            await store.signOut("id-0")
+            #expect(store.names == ["ben"])
+            #expect(phone.defaults.string(forKey: "lastServer") == nil && phone.defaults.string(forKey: "lastUsername") == nil)
+        }
+        // Closed at any moment of it, the next launch finishes.
+        let closing = two()
+        let store = await closing.launch()
+        for (place, phone) in try await closing.closedAtEachWrite(during: { await store.signOut() }).enumerated() where place > 0 {
+            _ = await phone.launch()
+            #expect(phone.defaults.string(forKey: "lastServer") == nil && phone.defaults.string(forKey: "lastUsername") == nil, "\(place)")
+        }
+        // An older version left them.
+        let phone = Phone([work.saved("ben")], open: nil)
+        phone.defaults.set(home.url, forKey: "lastServer")
+        phone.defaults.set("ana", forKey: "lastUsername")
+        phone.vault.refuse([.load])
+        let front = await phone.launch()
+        #expect(phone.defaults.string(forKey: "lastServer") == home.url, "it can be of the one that cannot be read")
+        phone.vault.refuse([])
+        front.returnToFront()
+        #expect(phone.defaults.string(forKey: "lastServer") == nil && phone.defaults.string(forKey: "lastUsername") == nil)
+
+        // Another one cannot be read, but they are of the one that goes.
+        let locked = Phone([home.saved("ana"), work.saved("ben")], open: 1)
+        locked.vault.refuse([.load], for: "id-0")
+        let later = await locked.launch()
+        locked.defaults.set(work.url, forKey: "lastServer")
+        locked.defaults.set("ben", forKey: "lastUsername")
+        await later.signOut("id-1")
+        #expect(locked.defaults.string(forKey: "lastServer") == nil && locked.defaults.string(forKey: "lastUsername") == nil)
+    }
+
+    @Test("R8: a name does not stay for a share link or an open server at the same address, neither one that is left nor a new one")
+    func nameBesideALink() async throws {
+        let phone = Phone([home.saved("ana"), home.saved("token:Trip", role: .token)])
+        let store = await phone.launch()
+        #expect(store.lastUsername == "ana")
+        await store.signOut()
+        #expect(store.lastServer == home.url && phone.defaults.string(forKey: "lastUsername") == nil)
+
+        let single = Phone([home.saved("ana")])
+        let next = await single.launch()
+        await next.signOut()
+        #expect(next.lastUsername == "ana", "the last one's name stays for the next sign-in")
+        try await next.connect(home.url)
+        try await next.signIn(token: "Trip-1")
+        #expect(next.lastServer == home.url && single.defaults.string(forKey: "lastUsername") == nil)
+
+        // It takes the place of the account, while another archive cannot be read.
+        let locked = Phone([work.saved("ben"), home.saved("ana", expires: .distantPast)], open: nil)
+        locked.vault.refuse([.load], for: "id-0")
+        let later = await locked.launch()
+        locked.defaults.set(home.url, forKey: "lastServer")
+        locked.defaults.set("ana", forKey: "lastUsername")
+        await later.open("id-1")
+        try await later.signIn(token: "Trip-2")
+        #expect(later.lastServer == home.url && locked.defaults.string(forKey: "lastUsername") == nil)
+
+        // The server has no login any more.
+        let last = Phone([home.saved("ana")])
+        let open = await last.launch()
+        await open.signOut()
+        home.special { $0.path == "/api/auth/check" ? .json(#"{"authenticated": true, "auth_required": false, "no_download": false}"#) : nil }
+        try await open.connect(home.url)
+        #expect(open.open?.stored.role == .anonymous)
+        #expect(open.lastServer == home.url && last.defaults.string(forKey: "lastUsername") == nil)
+    }
+
+    @Test("R8: what an archive that is left fills in stays, and so does that of the last one")
+    func signOutKeeps() async throws {
+        // Another row goes, and the open one keeps its name as it was typed.
+        let phone = two()
+        let store = await phone.launch()
+        phone.defaults.set("Ana", forKey: "lastUsername")
+        await store.signOut("id-1")
+        #expect(store.lastServer == home.url && store.lastUsername == "Ana")
+        // The last one.
+        await store.signOut()
+        #expect(store.lastServer == home.url && store.lastUsername == "Ana")
+        #expect(await phone.launch().lastUsername == "Ana")
+
+        // One that cannot be read now can be the one that they belong to, until it can be read.
+        let locked = Phone([home.saved("ana"), work.saved("ben")], open: 1)
+        locked.vault.refuse([.load], for: "id-0")
+        let later = await locked.launch()
+        locked.defaults.set(home.url, forKey: "lastServer")
+        locked.defaults.set("ana", forKey: "lastUsername")
+        await later.signOut("id-1")
+        #expect(later.lastServer == home.url && later.lastUsername == "ana")
+        locked.vault.refuse([], for: "id-0")
+        later.returnToFront()
+        #expect(later.lastServer == home.url && later.lastUsername == "ana")
+
+        // The same with both on one server: the name says that they are of the other one.
+        let pair = Phone([home.saved("dora"), home.saved("cleo")], open: 1)
+        pair.vault.refuse([.load], for: "id-0")
+        let both = await pair.launch()
+        pair.defaults.set(home.url, forKey: "lastServer")
+        pair.defaults.set("dora", forKey: "lastUsername")
+        await both.signOut("id-1")
+        #expect(both.lastServer == home.url && both.lastUsername == "dora")
+
+        // A login whose name the server never said can be the one that the name was typed for.
+        let unnamed = StoredSession(server: home.address, cookie: "eve-saved", cookieExpires: nil, username: nil, role: .viewer,
+                                    noDownload: false)
+        let nameless = Phone([unnamed, work.saved("ben")], open: 1)
+        let quiet = await nameless.launch()
+        nameless.defaults.set(home.url, forKey: "lastServer")
+        nameless.defaults.set("eve", forKey: "lastUsername")
+        await quiet.signOut("id-1")
+        #expect(quiet.lastServer == home.url && quiet.lastUsername == "eve")
+
+        // Two logins on one server: the address is still in use, the name is not.
+        let other = Phone([home.saved("cleo"), home.saved("dora")])
+        let next = await other.launch()
+        #expect(next.lastUsername == "cleo")
+        await next.signOut()
+        #expect(next.lastServer == home.url && next.lastUsername == nil)
+    }
+
     // MARK: - R9, signing out of all
 
     @Test("R9: Sign Out of All ends each one; dead servers hold up nobody and all are named")
@@ -979,6 +1107,36 @@ struct ArchivesTests {
         }
         #expect(await screen.wait { _ in rows().count == 2 }, "\(rows())")
         #expect(rows().allSatisfy { ($0.accessibilityCustomActions ?? []).isEmpty })
+    }
+
+    @Test("The button on Chats shows a name of ten letters whole, and a long one ends inside the bar")
+    func switcherName() async throws {
+        let long = String(repeating: "marinaclub", count: 8)
+        for (name, isWhole, folders) in [("marinaclub", true, false), ("marinaclub", true, true), (long, false, false), (long, false, true)] {
+            home.special {
+                switch $0.path {
+                // Without a list of chats the folders are not shown either.
+                case "/api/chats": .json(#"{"chats": [], "has_more": false}"#)
+                case "/api/folders" where folders: .json(#"{"folders": [{"id": 1, "title": "Work", "emoticon": null}]}"#)
+                default: nil
+                }
+            }
+            let phone = Phone([home.saved(name), work.saved("ben")])
+            let store = await phone.launch()
+            let screen = try HostedScreen(ChatListView(session: try #require(store.open)).environment(store))
+            func button() -> CGRect? {
+                screen.element { $0 == String(localized: "archives.switch.open \(name)") }?.accessibilityFrame
+            }
+            #expect(await screen.waitUntilItStays { _ in button().map { $0.width > 0 } ?? false }, "no button")
+            if folders { #expect(await screen.wait { $0.element(String(localized: "chats.folders")) != nil }, "no folder button") }
+            #expect(await screen.waitUntilItStays { _ in button().map { $0.width > 0 } ?? false }, "the folder button drove it out")
+            let frame = try #require(button())
+            let font = UIFont.preferredFont(forTextStyle: .subheadline)
+            let words = (name as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: font.pointSize, weight: .semibold)]).width
+            if isWhole { #expect(frame.width >= words + 8, "\(frame) for \(words) points of name") }
+            #expect(frame.minX >= 0 && frame.maxX <= screen.window.bounds.width - 16, "\(frame)")
+            #expect(isWhole || frame.width > (UIDevice.current.userInterfaceIdiom == .pad ? 120 : 200), "a long name does not use the free width: \(frame)")
+        }
     }
 
     @Test("A long mark on the button leaves the name whole, and a short one stays whole", arguments: [
